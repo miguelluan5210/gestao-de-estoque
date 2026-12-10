@@ -1,0 +1,639 @@
+// ===== Tabela: _Medidas =====
+
+Pedidos em andamento =
+CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[EmAndamento] = TRUE () ) + 0
+
+Abrir no SAP =
+CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[SemSAP] = TRUE () ) + 0
+
+Parados sem SAP =
+VAR p = MAX ( Config[DiasNecessidadeSemPedido] )
+RETURN
+    CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[SemSAP] = TRUE (), lstPedidos[DiasSemSAP] > p )
+
+Texto parados sem SAP =
+VAR n = [Parados sem SAP]
+VAR p = MAX ( Config[DiasNecessidadeSemPedido] )
+RETURN
+    IF ( n > 0, n & " parados há +" & p & " dias", "nenhum parado" )
+
+Atrasados =
+CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[Atrasado] = TRUE () ) + 0
+
+Atraso médio (dias) =
+AVERAGEX (
+    CALCULATETABLE ( VALUES ( lstPedidos[CodPedido] ), lstPedidos[Atrasado] = TRUE () ),
+    CALCULATE ( MAX ( lstPedidos[DiasAtraso] ) )
+)
+
+Chegam em breve =
+VAR p = MAX ( Config[DiasEntregaProxima] )
+RETURN
+    CALCULATE (
+        DISTINCTCOUNT ( lstPedidos[CodPedido] ),
+        FILTER (
+            lstPedidos,
+            lstPedidos[EmCompra]
+                && NOT lstPedidos[PedidoAtrasado]
+                && NOT ISBLANK ( lstPedidos[DiasParaChegar] )
+                && lstPedidos[DiasParaChegar] <= p
+        )
+    ) + 0
+
+Rótulo chegam em breve =
+"Chegam em " & MAX ( Config[DiasEntregaProxima] ) & " dias"
+
+Próxima entrega =
+CALCULATE (
+    MIN ( lstPedidos[DataPrevista] ),
+    FILTER (
+        lstPedidos,
+        lstPedidos[EmCompra] && NOT lstPedidos[Atrasado] && NOT lstPedidos[PedidoAtrasado] && NOT ISBLANK ( lstPedidos[DataPrevista] )
+    )
+)
+
+Texto próxima entrega =
+VAR d = [Próxima entrega]
+RETURN
+    IF ( ISBLANK ( d ), "sem entrega prevista", "o próximo em " & FORMAT ( d, "dd/MM" ) )
+
+Em compra =
+CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[EmCompra] = TRUE () ) + 0
+
+Un a receber =
+CALCULATE ( SUM ( lstPedidos[QtdAReceber] ), lstPedidos[EmCompra] = TRUE () )
+
+Críticas =
+CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[EmAndamento] = TRUE (), lstPedidos[PrioridadePedido] = 4 ) + 0
+
+Recebidos 30 dias =
+VAR h = MAX ( Config[Hoje] )
+RETURN
+    CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[Status] = "ENTREGUE", lstPedidos[DataEntrega] > h - 30, REMOVEFILTERS ( dCalendario ) )
+
+Entregas 90 dias =
+VAR h = MAX ( Config[Hoje] )
+VAR t = CALCULATETABLE ( lstPedidos, REMOVEFILTERS ( dCalendario ) )
+RETURN
+    COUNTROWS (
+        FILTER (
+            t,
+            lstPedidos[Status] = "ENTREGUE"
+                && NOT ISBLANK ( lstPedidos[DataPrevista] )
+                && lstPedidos[DataEntrega] > h - 90
+                && lstPedidos[DataEntrega] <= h
+        )
+    )
+
+Entregas no prazo 90 dias =
+VAR h = MAX ( Config[Hoje] )
+VAR t = CALCULATETABLE ( lstPedidos, REMOVEFILTERS ( dCalendario ) )
+RETURN
+    COUNTROWS (
+        FILTER (
+            t,
+            lstPedidos[Status] = "ENTREGUE"
+                && NOT ISBLANK ( lstPedidos[DataPrevista] )
+                && lstPedidos[DataEntrega] > h - 90
+                && lstPedidos[DataEntrega] <= h
+                && lstPedidos[DataEntrega] <= lstPedidos[DataPrevista]
+        )
+    )
+
+% Entregue no prazo 90 dias =
+DIVIDE ( [Entregas no prazo 90 dias], [Entregas 90 dias] )
+
+Texto no prazo 90 dias =
+COALESCE ( [Entregas no prazo 90 dias], 0 ) & " de " & COALESCE ( [Entregas 90 dias], 0 )
+
+Abaixo do mínimo =
+COUNTROWS ( FILTER ( lstEstoque, lstEstoque[AbaixoMinimo] ) )
+
+Zerados =
+COUNTROWS ( FILTER ( lstEstoque, lstEstoque[Zerado] ) )
+
+Abaixo do mínimo sem pedido =
+COUNTROWS ( FILTER ( lstEstoque, lstEstoque[AbaixoMinimo] && lstEstoque[Reposicao] = "ninguém pediu ainda" ) )
+
+Pedidos feitos =
+DISTINCTCOUNT ( lstPedidos[CodPedido] )
+
+Pedidos recebidos =
+CALCULATE (
+    DISTINCTCOUNT ( lstPedidos[CodPedido] ),
+    lstPedidos[Status] = "ENTREGUE",
+    USERELATIONSHIP ( lstPedidos[DataEntrega], dCalendario[Data] )
+)
+
+Entregas =
+CALCULATE (
+    COUNTROWS ( lstPedidos ),
+    lstPedidos[Status] = "ENTREGUE",
+    NOT ISBLANK ( lstPedidos[DataPrevista] ),
+    USERELATIONSHIP ( lstPedidos[DataEntrega], dCalendario[Data] )
+)
+
+Entregas no prazo =
+CALCULATE (
+    COUNTROWS ( FILTER ( lstPedidos, lstPedidos[DataEntrega] <= lstPedidos[DataPrevista] ) ),
+    lstPedidos[Status] = "ENTREGUE",
+    NOT ISBLANK ( lstPedidos[DataPrevista] ),
+    USERELATIONSHIP ( lstPedidos[DataEntrega], dCalendario[Data] )
+)
+
+% Entregue no prazo =
+DIVIDE ( [Entregas no prazo], [Entregas] )
+
+Atraso quando atrasa (dias) =
+CALCULATE (
+    AVERAGEX (
+        FILTER ( lstPedidos, lstPedidos[DataEntrega] > lstPedidos[DataPrevista] ),
+        DATEDIFF ( lstPedidos[DataPrevista], lstPedidos[DataEntrega], DAY )
+    ),
+    lstPedidos[Status] = "ENTREGUE",
+    NOT ISBLANK ( lstPedidos[DataPrevista] ),
+    USERELATIONSHIP ( lstPedidos[DataEntrega], dCalendario[Data] )
+)
+
+Tempo até abrir no SAP (dias) =
+VAR porPedido =
+    ADDCOLUMNS (
+        VALUES ( lstPedidos[CodPedido] ),
+        "@dias",
+            CALCULATE (
+                VAR a = MIN ( lstPedidos[DataAbertura] )
+                VAR n = MIN ( lstPedidos[DataPedido] )
+                RETURN IF ( NOT ISBLANK ( a ) && NOT ISBLANK ( n ), MAX ( 0, DATEDIFF ( n, a, DAY ) ) )
+            )
+    )
+RETURN
+    MEDIANX ( FILTER ( porPedido, NOT ISBLANK ( [@dias] ) ), [@dias] )
+
+Prazo do fornecedor (dias) =
+CALCULATE (
+    MEDIANX (
+        FILTER ( lstPedidos, NOT ISBLANK ( lstPedidos[DataAbertura] ) ),
+        MAX ( 0, DATEDIFF ( lstPedidos[DataAbertura], lstPedidos[DataEntrega], DAY ) )
+    ),
+    lstPedidos[Status] = "ENTREGUE",
+    USERELATIONSHIP ( lstPedidos[DataEntrega], dCalendario[Data] )
+)
+
+Atualizado em =
+VAR d = MAX ( Config[AtualizadoEm] )
+VAR quando = FORMAT ( d, "dd/MM" ) & " às " & FORMAT ( d, "HH:mm" )
+RETURN
+    IF ( [Dados desatualizados], "⚠ Desatualizado: " & quando, "Atualizado em " & quando )
+
+Texto parâmetros =
+"Entrega próxima: " & MAX ( Config[DiasEntregaProxima] ) & " dias · sem nº SAP parado: +" & MAX ( Config[DiasNecessidadeSemPedido] ) & " dias"
+
+Link do app =
+MAX ( Config[UrlApp] )
+
+Link do pedido no app =
+VAR u = [Link do app]
+VAR p = SELECTEDVALUE ( lstPedidos[CodPedido] )
+RETURN
+    IF ( u <> "" && NOT ISBLANK ( p ), u & IF ( CONTAINSSTRING ( u, "?" ), "&", "?" ) & "pedido=" & p )
+
+Pedidos =
+CALCULATE ( DISTINCTCOUNT ( lstPedidos[CodPedido] ), lstPedidos[EmAndamento] = TRUE () )
+
+Texto atraso médio =
+VAR a = [Atraso médio (dias)]
+RETURN
+    IF ( ISBLANK ( a ), "nenhum atrasado", "atraso médio: " & FORMAT ( a, "0" ) & IF ( ROUND ( a, 0 ) = 1, " dia", " dias" ) )
+
+Texto a receber =
+FORMAT ( COALESCE ( [Un a receber], 0 ), "0" ) & " un a receber"
+
+Entregue no prazo =
+VAR p = [% Entregue no prazo 90 dias]
+RETURN
+    IF ( ISBLANK ( p ), "—", FORMAT ( p, "0%" ) )
+
+Qtd pedida =
+CALCULATE ( SUM ( lstPedidos[QtdSolicitada] ), lstPedidos[Status] <> "CANCELADO" )
+
+Texto tempo até abrir no SAP =
+VAR x = [Tempo até abrir no SAP (dias)]
+RETURN
+    IF ( ISBLANK ( x ), "—", FORMAT ( x, "0" ) & IF ( x = 1, " dia", " dias" ) )
+
+Texto prazo do fornecedor =
+VAR x = [Prazo do fornecedor (dias)]
+RETURN
+    IF ( ISBLANK ( x ), "—", FORMAT ( x, "0" ) & IF ( x = 1, " dia", " dias" ) )
+
+Texto entregue no prazo =
+VAR p = [% Entregue no prazo]
+RETURN
+    IF ( ISBLANK ( p ), "—", FORMAT ( p, "0%" ) )
+
+Texto entregas no prazo =
+COALESCE ( [Entregas no prazo], 0 ) & " de " & COALESCE ( [Entregas], 0 ) & " entregas"
+
+Texto quando atrasa =
+VAR x = [Atraso quando atrasa (dias)]
+RETURN
+    IF ( ISBLANK ( x ), "—", FORMAT ( x, "0" ) & IF ( ROUND ( x, 0 ) = 1, " dia", " dias" ) )
+
+Pedido selecionado =
+VAR p = SELECTEDVALUE ( lstPedidos[CodPedido] )
+VAR l = SELECTEDVALUE ( lstPedidos[CodLocal] )
+RETURN
+    IF ( ISBLANK ( p ), "Selecione um pedido", p & IF ( ISBLANK ( l ), "", " · " & l ) )
+
+Prioridade do pedido =
+SELECTEDVALUE ( lstPedidos[Prioridade], "—" )
+
+Motivo do pedido =
+VAR m = SELECTEDVALUE ( lstPedidos[Motivo] )
+VAR p = SELECTEDVALUE ( lstPedidos[ProximoPasso] )
+RETURN
+    IF (
+        HASONEVALUE ( lstPedidos[CodPedido] ) && NOT ISBLANK ( m ),
+        m & IF ( ISBLANK ( p ), "", " · próximo passo: " & LOWER ( p ) ),
+        ""
+    )
+
+Pedido no app =
+VAR d = MIN ( lstPedidos[DataNecessidade] )
+VAR q = SELECTEDVALUE ( lstPedidos[NomeSolicitante] )
+RETURN
+    IF (
+        NOT HASONEVALUE ( lstPedidos[CodPedido] ) || ISBLANK ( d ),
+        "—",
+        FORMAT ( d, "dd/MM" ) & " às " & FORMAT ( d, "HH:mm" ) & IF ( ISBLANK ( q ), "", " · " & q )
+    )
+
+Aberto no SAP =
+VAR d = MIN ( lstPedidos[DataAbertura] )
+VAR n = SELECTEDVALUE ( lstPedidos[NumeroPedido] )
+VAR q = SELECTEDVALUE ( lstPedidos[NomeAbertura] )
+RETURN
+    SWITCH (
+        TRUE (),
+        NOT HASONEVALUE ( lstPedidos[CodPedido] ), "—",
+        ISBLANK ( d ) && ISBLANK ( n ), "aguardando",
+        IF ( ISBLANK ( d ), "", FORMAT ( d, "dd/MM" ) ) & IF ( ISBLANK ( n ), "", " · nº " & n ) & IF ( ISBLANK ( q ), "", " · " & q )
+    )
+
+Previsão de entrega =
+VAR d = MIN ( lstPedidos[DataPrevista] )
+VAR a = MAX ( lstPedidos[DiasAtraso] )
+RETURN
+    SWITCH (
+        TRUE (),
+        NOT HASONEVALUE ( lstPedidos[CodPedido] ), "—",
+        ISBLANK ( d ), "sem previsão",
+        NOT ISBLANK ( a ) && a > 0, FORMAT ( d, "dd/MM" ) & " · passou há " & a & IF ( a = 1, " dia", " dias" ),
+        FORMAT ( d, "dd/MM" )
+    )
+
+Recebido =
+VAR r = COALESCE ( SUM ( lstPedidos[QtdRecebida] ), 0 )
+VAR s = COALESCE ( SUM ( lstPedidos[QtdSolicitada] ), 0 )
+VAR d = MAX ( lstPedidos[DataEntrega] )
+RETURN
+    SWITCH (
+        TRUE (),
+        NOT HASONEVALUE ( lstPedidos[CodPedido] ), "—",
+        s > 0 && r >= s && NOT ISBLANK ( d ), "tudo em " & FORMAT ( d, "dd/MM" ),
+        FORMAT ( r, "0" ) & " de " & FORMAT ( s, "0" ) & " un"
+    )
+
+Nº SAP =
+SELECTEDVALUE ( lstPedidos[NumeroPedido], "—" )
+
+Pedido por =
+SELECTEDVALUE ( lstPedidos[NomeSolicitante], "—" )
+
+Aberto no SAP por =
+SELECTEDVALUE ( lstPedidos[NomeAbertura], "—" )
+
+Fornecedor do pedido =
+SELECTEDVALUE ( lstPedidos[Fornecedor], "—" )
+
+Local do pedido =
+SELECTEDVALUE ( lstPedidos[CodLocal], "—" )
+
+Cor prioridade fundo =
+VAR p = SELECTEDVALUE ( lstPedidos[Prioridade] )
+RETURN
+    SWITCH ( p, "Crítica", "#FDECEA", "Alta", "#FFF4E0", "Atenção", "#EAF0FF", "#F2F4F8" )
+
+Cor prioridade texto =
+VAR p = SELECTEDVALUE ( lstPedidos[Prioridade] )
+RETURN
+    SWITCH ( p, "Crítica", "#A3241A", "Alta", "#9A5B00", "Atenção", "#113CEA", "#5F6680" )
+
+Cor situação =
+VAR g = SELECTEDVALUE ( lstPedidos[Grupo] )
+VAR s = SELECTEDVALUE ( lstPedidos[Situacao] )
+RETURN
+    SWITCH (
+        TRUE (),
+        g = "Atrasado", "#A3241A",
+        g = "Sem nº SAP", "#9A5B00",
+        g = "A caminho" && LEFT ( s, 5 ) = "Chega", "#113CEA",
+        g = "Entregue", "#1A7A43",
+        "#5F6680"
+    )
+
+Cor saldo risco =
+IF ( COALESCE ( MAX ( lstEstoque[Saldo] ), 0 ) <= 0, "#A3241A", "#9A5B00" )
+
+Cor reposição =
+VAR r = SELECTEDVALUE ( lstEstoque[Reposicao] )
+RETURN
+    SWITCH (
+        TRUE (),
+        ISBLANK ( r ), "#5F6680",
+        LEFT ( r, 15 ) = "pedido atrasado", "#A3241A",
+        r = "ninguém pediu ainda" || r = "pedido sem nº SAP" || CONTAINSSTRING ( r, "não basta" ), "#9A5B00",
+        "#5F6680"
+    )
+
+Cor saldo linha =
+VAR s = MAX ( lstPedidos[SaldoLocal] )
+VAR m = MAX ( lstPedidos[MinimoLocal] )
+RETURN
+    SWITCH ( TRUE (), ISBLANK ( s ), "#5F6680", s <= 0, "#A3241A", s < m, "#9A5B00", "#11163D" )
+
+Cor badge =
+IF ( [Críticas] > 0, "#C4291C", "#FFFFFF" )
+
+Badge críticas =
+IF ( [Críticas] > 0, FORMAT ( [Críticas], "0" ), " " )
+
+Subtítulo hoje =
+VAR d = MAX ( Config[Hoje] )
+VAR dia = SWITCH ( WEEKDAY ( d, 2 ), 1, "Segunda", 2, "Terça", 3, "Quarta", 4, "Quinta", 5, "Sexta", 6, "Sábado", "Domingo" )
+VAR mes = SWITCH ( MONTH ( d ), 1, "janeiro", 2, "fevereiro", 3, "março", 4, "abril", 5, "maio", 6, "junho", 7, "julho", 8, "agosto", 9, "setembro", 10, "outubro", 11, "novembro", "dezembro" )
+VAR n = [Pedidos em andamento]
+VAR locais = IF ( ISFILTERED ( dLocal[CodLocal] ), " · " & CONCATENATEX ( VALUES ( dLocal[CodLocal] ), dLocal[CodLocal], ", " ), "" )
+VAR quando = IF ( [Dados desatualizados], "⚠ Dados de " & LOWER ( dia ), dia ) & ", " & DAY ( d ) & " de " & mes
+RETURN
+    quando & " · " & n & IF ( n = 1, " pedido em andamento", " pedidos em andamento" ) & locais
+
+Título fila =
+VAR n = [Pedidos em andamento]
+RETURN
+    "Fila de prioridade · " & n & IF ( n = 1, " pedido", " pedidos" )
+
+Regra prioridade =
+"Crítica: atrasado ou item zerado · Alta: sem nº SAP há +" & MAX ( Config[DiasNecessidadeSemPedido] ) & " dias ou abaixo do mínimo · Atenção: sem nº SAP ou chega em até " & MAX ( Config[DiasEntregaProxima] ) & " dias"
+
+Título risco =
+VAR n = COALESCE ( [Abaixo do mínimo], 0 )
+VAR p = COALESCE ( [Precisam pedir], 0 )
+RETURN
+    "Risco de falta · " & n & " abaixo do mínimo"
+        & IF ( p > 0, " · " & p & IF ( p = 1, " precisa pedir", " precisam pedir" ), "" )
+
+Texto recebidos 30 dias =
+VAR n = COALESCE ( [Recebidos 30 dias], 0 )
+RETURN
+    "✓  Pedidos com entrega nos últimos 30 dias: " & n
+
+Título ver todos =
+"Ver todos (" & [Pedidos em andamento] & ") ›"
+
+Valor tempo até abrir no SAP =
+VAR x = [Tempo até abrir no SAP (dias)]
+RETURN
+    IF ( ISBLANK ( x ), "—", FORMAT ( x, "0" ) )
+
+Valor prazo do fornecedor =
+VAR x = [Prazo do fornecedor (dias)]
+RETURN
+    IF ( ISBLANK ( x ), "—", FORMAT ( x, "0" ) )
+
+Valor quando atrasa =
+VAR x = [Atraso quando atrasa (dias)]
+RETURN
+    IF ( ISBLANK ( x ), "—", FORMAT ( x, "0" ) )
+
+Aviso do pedido =
+VAR m = SELECTEDVALUE ( lstPedidos[Motivo] )
+VAR p = SELECTEDVALUE ( lstPedidos[ProximoPasso] )
+RETURN
+    IF (
+        HASONEVALUE ( lstPedidos[CodPedido] ) && NOT ISBLANK ( m ),
+        "⚠  " & UPPER ( LEFT ( m, 1 ) ) & MID ( m, 2, 500 ) & IF ( ISBLANK ( p ), "", "      Próximo passo: " & LOWER ( p ) ),
+        IF ( HASONEVALUE ( lstPedidos[CodPedido] ), "Pedido sem pendência", "Clique com o botão direito num pedido e escolha Detalhar" )
+    )
+
+Cor aviso fundo =
+VAR p = SELECTEDVALUE ( lstPedidos[Prioridade] )
+RETURN
+    SWITCH ( p, "Crítica", "#FDECEA", "Alta", "#FFF4E0", "Atenção", "#EAF0FF", "#F2F4F8" )
+
+Cor aviso texto =
+VAR p = SELECTEDVALUE ( lstPedidos[Prioridade] )
+RETURN
+    SWITCH ( p, "Crítica", "#A3241A", "Alta", "#9A5B00", "Atenção", "#113CEA", "#5F6680" )
+
+Etapa 1 =
+"✓  Pedido no app"
+
+Etapa 2 =
+IF ( NOT ISBLANK ( MIN ( lstPedidos[DataAbertura] ) ) || NOT ISBLANK ( SELECTEDVALUE ( lstPedidos[NumeroPedido] ) ), "✓  Aberto no SAP", "○  Aberto no SAP" )
+
+Etapa 3 =
+VAR a = MAX ( lstPedidos[DiasAtraso] )
+RETURN
+    SWITCH ( TRUE (), NOT ISBLANK ( a ) && a > 0, "⚠  Previsão de entrega", ISBLANK ( MIN ( lstPedidos[DataPrevista] ) ), "○  Previsão de entrega", "✓  Previsão de entrega" )
+
+Etapa 4 =
+VAR r = COALESCE ( SUM ( lstPedidos[QtdRecebida] ), 0 )
+VAR s = COALESCE ( SUM ( lstPedidos[QtdSolicitada] ), 0 )
+RETURN
+    IF ( s > 0 && r >= s, "✓  Recebido", "○  Recebido" )
+
+Cor etapa 2 =
+IF ( LEFT ( [Etapa 2], 1 ) = "✓", "#1A7A43", "#5F6680" )
+
+Cor etapa 3 =
+SWITCH ( LEFT ( [Etapa 3], 1 ), "⚠", "#A3241A", "✓", "#1A7A43", "#5F6680" )
+
+Cor etapa 4 =
+IF ( LEFT ( [Etapa 4], 1 ) = "✓", "#1A7A43", "#5F6680" )
+
+Itens resumo =
+SELECTEDVALUE ( lstPedidos[ItensDoPedido], "—" )
+
+Precisam pedir =
+COUNTROWS ( FILTER ( lstEstoque, lstEstoque[SituacaoItem] = "Precisa pedir" ) ) + 0
+
+Dados desatualizados =
+VAR ultimaAtualizacao = MAX ( Config[AtualizadoEm] )
+VAR fusoHoras = COALESCE ( MAX ( Config[Fuso] ), -3 )
+VAR agoraLocal = UTCNOW () + fusoHoras / 24
+RETURN
+    NOT ISBLANK ( ultimaAtualizacao ) && INT ( ultimaAtualizacao ) < INT ( agoraLocal )
+
+Cor atualizado =
+IF ( [Dados desatualizados], "#A3241A", "#5F6680" )
+
+Divergências de saldo =
+CALCULATE ( COUNTROWS ( FILTER ( lstEstoque, lstEstoque[TemDivergencia] ) ), REMOVEFILTERS ( lstItens ) ) + 0
+
+Falhas de saldo =
+CALCULATE ( COUNTROWS ( FILTER ( lstMovimentacoes, lstMovimentacoes[FalhaPendente] ) ), REMOVEFILTERS ( lstItens ), REMOVEFILTERS ( dCalendario ) ) + 0
+
+Texto conferência =
+VAR qtdDiv = [Divergências de saldo]
+VAR qtdFalhas = [Falhas de saldo]
+RETURN
+    IF (
+        qtdDiv + qtdFalhas = 0,
+        "✓  Saldo confere com as movimentações · nenhuma falha de saldo pendente",
+        "⚠  " & qtdDiv & IF ( qtdDiv = 1, " item com saldo diferente da soma das movimentações", " itens com saldo diferente da soma das movimentações" )
+            & " · " & qtdFalhas & IF ( qtdFalhas = 1, " falha de saldo pendente", " falhas de saldo pendentes" )
+    )
+
+Ajuda conferência =
+"Saldo diferente: confira o histórico do item no app; se as movimentações estiverem certas, corrija o Saldo na lista lstEstoque com o valor da soma.  "
+    & "Falha de saldo: o lançamento gravou, mas o saldo não mudou. Conte o item e lance Ajustar no app (a falha sai da lista). "
+    & "Se não precisar ajustar, marque Estornada = Sim nessa linha da lista lstMovimentacoes."
+
+Botão conferência =
+VAR n = [Divergências de saldo] + [Falhas de saldo]
+RETURN
+    IF ( n = 0, "✓  Saldos conferem", "⚠  Conferir " & n & IF ( n = 1, " saldo", " saldos" ) )
+
+Cor conferência =
+IF ( [Divergências de saldo] + [Falhas de saldo] > 0, "#A3241A", "#1A7A43" )
+
+Cor botão conferência =
+IF ( [Divergências de saldo] + [Falhas de saldo] > 0, "#A3241A", "#1A7A43" )
+
+Fundo botão conferência =
+IF ( [Divergências de saldo] + [Falhas de saldo] > 0, "#FDECEA", "#F2F4F8" )
+
+Retiradas (un) =
+CALCULATE (
+    SUM ( lstMovimentacoes[Quantidade] ),
+    lstMovimentacoes[Tipo] = "SAIDA_USO",
+    lstMovimentacoes[Estornada] = FALSE ()
+)
+
+Devoluções (un) =
+CALCULATE (
+    SUM ( lstMovimentacoes[Quantidade] ),
+    lstMovimentacoes[Tipo] = "DEVOLUCAO",
+    lstMovimentacoes[Estornada] = FALSE ()
+)
+
+Retiradas no período =
+COALESCE ( [Retiradas (un)], 0 )
+
+Devoluções no período =
+COALESCE ( [Devoluções (un)], 0 )
+
+Dias de histórico =
+VAR hoje = MAX ( Config[Hoje] )
+VAR primeiraMov = CALCULATE ( MIN ( lstMovimentacoes[DataMov] ), ALL () )
+RETURN
+    IF ( ISBLANK ( primeiraMov ), BLANK (), MAX ( 1, MIN ( 90, DATEDIFF ( primeiraMov, hoje, DAY ) + 1 ) ) )
+
+Consumo 90 dias (un) =
+VAR hoje = MAX ( Config[Hoje] )
+VAR dias = [Dias de histórico]
+VAR saidas =
+    CALCULATE (
+        SUM ( lstMovimentacoes[Quantidade] ),
+        REMOVEFILTERS ( dCalendario ),
+        lstMovimentacoes[Tipo] = "SAIDA_USO",
+        lstMovimentacoes[Estornada] = FALSE (),
+        lstMovimentacoes[DataMov] > hoje - dias,
+        lstMovimentacoes[DataMov] <= hoje
+    )
+VAR devolvido =
+    CALCULATE (
+        SUM ( lstMovimentacoes[Quantidade] ),
+        REMOVEFILTERS ( dCalendario ),
+        lstMovimentacoes[Tipo] = "DEVOLUCAO",
+        lstMovimentacoes[Estornada] = FALSE (),
+        lstMovimentacoes[DataMov] > hoje - dias,
+        lstMovimentacoes[DataMov] <= hoje
+    )
+RETURN
+    IF ( ISBLANK ( dias ), BLANK (), MAX ( 0, COALESCE ( saidas, 0 ) - COALESCE ( devolvido, 0 ) ) )
+
+Consumo médio/dia =
+IF (
+    NOT ISEMPTY ( lstEstoque ),
+    DIVIDE ( [Consumo 90 dias (un)], [Dias de histórico] )
+)
+
+Saldo atual =
+SUM ( lstEstoque[Saldo] )
+
+A caminho (un) =
+SUM ( lstEstoque[Pendente] )
+
+Cobertura (dias) =
+VAR consumoDia = [Consumo médio/dia]
+VAR saldoItem = [Saldo atual]
+RETURN
+    IF ( NOT ISBLANK ( saldoItem ) && consumoDia > 0, DIVIDE ( saldoItem, consumoDia ) )
+
+Lead time (dias) =
+IF ( NOT ISEMPTY ( lstEstoque ), MAX ( lstItens[LeadTimeDias] ) )
+
+Situação da cobertura =
+VAR saldoItem = [Saldo atual]
+VAR cob = [Cobertura (dias)]
+VAR prazo = [Lead time (dias)]
+VAR caminho = [A caminho (un)]
+RETURN
+    -- os textos começam em ordem alfabética de prioridade: a tabela ordena por eles
+    SWITCH (
+        TRUE (),
+        ISBLANK ( saldoItem ), BLANK (),
+        ISBLANK ( cob ), "Sem consumo",
+        ISBLANK ( prazo ), "Sem lead time cadastrado",
+        cob < prazo && caminho > 0, "Acaba antes do prazo, mas já tem pedido",
+        cob < prazo, "Acaba antes de um pedido chegar",
+        "Cobre o prazo de compra"
+    )
+
+Cor cobertura =
+SWITCH (
+    [Situação da cobertura],
+    "Acaba antes de um pedido chegar", "#A3241A",
+    "Acaba antes do prazo, mas já tem pedido", "#9A5B00",
+    "Cobre o prazo de compra", "#1A7A43",
+    "#5F6680"
+)
+
+Acabam antes do prazo =
+COALESCE (
+    COUNTROWS (
+        FILTER (
+            CROSSJOIN ( VALUES ( lstItens[CodItem] ), VALUES ( dLocal[CodLocal] ) ),
+            [Situação da cobertura] = "Acaba antes de um pedido chegar"
+        )
+    ),
+    0
+)
+
+Ajustes =
+CALCULATE ( COUNTROWS ( lstMovimentacoes ), lstMovimentacoes[Tipo] = "AJUSTE" )
+
+Estornos =
+CALCULATE ( COUNTROWS ( lstMovimentacoes ), lstMovimentacoes[Tipo] = "ESTORNO" )
+
+Ajustes e estornos =
+COALESCE ( [Ajustes], 0 ) + COALESCE ( [Estornos], 0 )
+
+Transferido (un) =
+CALCULATE (
+    SUM ( lstMovimentacoes[Quantidade] ),
+    lstMovimentacoes[Tipo] = "TRANSF_SAIDA",
+    lstMovimentacoes[Estornada] = FALSE ()
+)

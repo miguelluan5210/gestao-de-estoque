@@ -1,0 +1,2362 @@
+Screens:
+  scrHistorico:
+    Properties:
+      Fill: =nfFundo
+      OnVisible: "=// 1ª tela aberta na sessão: usuário, perfil, cadastros e dados do local\nIf(\n    IsBlank(varPerfil),\n    Set(varCarregando, true);\n    // matrícula vem da base de funcionários; perfil vem do lstAcessos (as 4 leituras vão juntas)\n    Concurrent(\n        Set(varFunc, LookUp(BaseFuncionarios, email_do_funcionario = nfEmail)),\n        ClearCollect(colAcessos, Filter(lstAcessos, Email = nfEmail, Modulo = \"ESTOQUE\")),\n        ClearCollect(colCad, lstCadastros),\n        ClearCollect(colItens, lstItens)\n    );\n    RemoveIf(colAcessos, !Coalesce(Ativo, true));\n    UpdateIf(colAcessos, true, {Perfil: Switch(Upper(Trim(Perfil)), \"ADMINISTRADOR\", \"ADMIN\", \"LANÇADOR\", \"LANCADOR\", \"LANCADORA\", \"LANCADOR\", \"LANÇADORA\", \"LANCADOR\", Upper(Trim(Perfil)))});\n    Set(\n        varUsuario,\n        {\n            Email: nfEmail,\n            Nome: Coalesce(User().FullName, varFunc.denominacao_do_funcionario, First(colAcessos).'Nome\
+        \ (field_3)'),\n            Matricula: Coalesce(varFunc.matricula_do_funcionario, First(colAcessos).Matricula),\n            NaBase: !IsBlank(varFunc)\n        }\n    );\n    Set(\n        varPerfil,\n        If(\n            !IsBlank(LookUp(colAcessos, Perfil = \"ADMIN\")), \"ADMIN\",\n            !IsBlank(LookUp(colAcessos, Perfil = \"LANCADOR\")), \"LANCADOR\",\n            \"CONSULTA\"\n        )\n    );\n    Set(varLeadPadrao, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"LEAD_TIME_PADRAO\").Valor), 45), 45));\n    Set(varDiasEntrega, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"DIAS_ENTREGA_PROXIMA\").Valor), 7), 7));\n    Set(varDiasNecessidade, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"DIAS_NECESSIDADE_SEM_PEDIDO\").Valor), 5), 5));\n    Set(varHorasEstorno, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"HORAS_ESTORNO_PROPRIO\").Valor), 24), 24));\n    // local inicial:\
+        \ o 1º liberado pro usuário; se ele tiver \"*\" ou for consulta, o 1º cadastrado\n    Set(\n        varLocal,\n        Coalesce(\n            LookUp(colAcessos, CodLocal <> \"*\").CodLocal,\n            First(Sort(Filter(colCad, Tipo = \"LOCAL\" && Coalesce(Ativo, true)), Ordem)).Title\n        )\n    );\n    Set(varFiltroEstoque, \"TODOS\");\n    Set(varItemSel, \"\");\n    Set(varEstDetalhe, false);\n    Set(varModoEscolha, \"\");\n    Set(varPedidoSel, \"\");\n    Set(varPedDetalhe, false);\n    Set(varSegPedidos, \"ANDAMENTO\");\n    Set(varFiltroPedItem, \"\");\n    Set(varHistDias, 7);\n    Set(varHistTipo, \"TODOS\");\n    Set(varHistBusca, \"\");\n    Set(varAbaCad, \"ESTOQUE\");\n    Set(varTipoCad, \"SALA\");\n    Set(varUltimaSala, \"\");\n    Set(varGravando, false);\n    // sincronização automática (timer de 15 s em cada tela)\n    Set(varRevisao, 0);\n    Set(varSincronizando, false);\n    Set(varSyncInicio, Now());\n    // aberto pelo link do BI (?pedido=PED-00001):\
+        \ vai pro local do pedido e já abre ele em Pedidos\n    If(\n        !IsBlank(Param(\"pedido\")),\n        Set(varPedParam, LookUp(lstPedidos, CodPedido = Param(\"pedido\")));\n        If(\n            !IsBlank(varPedParam),\n            Set(varLocal, varPedParam.CodLocal);\n            Set(varPedidoSel, varPedParam.CodPedido);\n            Set(varPedDetalhe, true);\n            Set(varSegPedidos, If(varPedParam.Status = \"NECESSIDADE\" || varPedParam.Status = \"ABERTO\" || varPedParam.Status = \"PARCIAL\", \"ANDAMENTO\", \"CONCLUIDOS\")),\n            Notify(\"Pedido \" & Param(\"pedido\") & \" não encontrado.\", NotificationType.Warning)\n        )\n    );\n    Set(varCarregando, true);\nConcurrent(\n    ClearCollect(colEstoqueLocal, Filter(lstEstoque, CodLocal = varLocal)),\n    ClearCollect(colPedLocal, Filter(lstPedidos, CodLocal = varLocal && (Status = \"NECESSIDADE\" || Status = \"ABERTO\" || Status = \"PARCIAL\")))\n);\nSet(varCarregando, false);\n    Set(varUltimaSync, Now())\n\
+        );\nUpdateContext({locFolha: \"\", locLocal: false, locTeclado: false});\nSet(varGravando, false);\nSet(varMovSel, Blank());\nReset(txtBuscaHist);\nSet(varCarregandoHist, true);\nClearCollect(\n    colHist,\n    Sort(\n        Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)),\n        DataHoraMov,\n        SortOrder.Descending\n    )\n);\nSet(varCarregandoHist, false);\nIf(\n    DateDiff(Coalesce(varUltimaSync, DateAdd(Now(), -1, TimeUnit.Days)), Now(), TimeUnit.Seconds) >= 10,\n    // sincronização: relê acesso, cadastros e dados do local (e da tela) sem atrapalhar quem está lançando\n    If(\n        !IsBlank(varPerfil) && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && !((locFolha = \"EST\") || (locLocal)) &&\n        (!varSincronizando || DateDiff(varSyncInicio, Now(), TimeUnit.Seconds) > 120),\n        Set(varSincronizando, true);\n        Set(varSyncInicio, Now());\n        With(\n       \
+        \     {wRev: varRevisao, wLocal: varLocal, wItem: varItemSel, wPed: varPedidoSel, wDias: varHistDias},\n            Set(varSyncOk, true);\n            IfError(Refresh(lstAcessos), Set(varSyncOk, false));\n            IfError(Refresh(lstCadastros), Set(varSyncOk, false));\n            IfError(Refresh(lstItens), Set(varSyncOk, false));\n            IfError(Refresh(lstEstoque), Set(varSyncOk, false));\n            IfError(Refresh(lstPedidos), Set(varSyncOk, false));\n            IfError(ClearCollect(colSyncAcessos, Filter(lstAcessos, Email = nfEmail, Modulo = \"ESTOQUE\")), Set(varSyncOk, false));\n            IfError(ClearCollect(colSyncCad, lstCadastros), Set(varSyncOk, false));\n            IfError(ClearCollect(colSyncItens, lstItens), Set(varSyncOk, false));\n            IfError(ClearCollect(colSyncEstoqueLocal, Filter(lstEstoque, CodLocal = varLocal)), Set(varSyncOk, false));\n            IfError(ClearCollect(colSyncPedLocal, Filter(lstPedidos, CodLocal = varLocal && (Status =\
+        \ \"NECESSIDADE\" || Status = \"ABERTO\" || Status = \"PARCIAL\"))), Set(varSyncOk, false));\n            // só aplica se nada mudou enquanto lia (gravação, troca de local/item/pedido/período, janela aberta)\n            If(\n                varSyncOk && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && !((locFolha = \"EST\") || (locLocal)) && varRevisao = wRev && varLocal = wLocal &&\n                varItemSel = wItem && varPedidoSel = wPed && varHistDias = wDias,\n                If(\n                    Concat(Filter(colSyncAcessos, Coalesce(Ativo, true)), ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\") <> Concat(colAcessos, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\"),\n                    Set(varPerfilAntes, varPerfil);\n                    Set(varPodeAntes, nfPodeLancar);\n                    ClearCollect(colAcessos, Filter(colSyncAcessos, Coalesce(Ativo, true)));\n                    UpdateIf(colAcessos, true, {Perfil:\
+        \ Switch(Upper(Trim(Perfil)), \"ADMINISTRADOR\", \"ADMIN\", \"LANÇADOR\", \"LANCADOR\", \"LANCADORA\", \"LANCADOR\", \"LANÇADORA\", \"LANCADOR\", Upper(Trim(Perfil)))});\n                    Set(varPerfil, If(!IsBlank(LookUp(colAcessos, Perfil = \"ADMIN\")), \"ADMIN\", !IsBlank(LookUp(colAcessos, Perfil = \"LANCADOR\")), \"LANCADOR\", \"CONSULTA\"));\n                    If(\n                        varPerfil <> varPerfilAntes,\n                        Notify(\"Seu acesso foi atualizado: agora seu perfil é \" & nfNomePerfil & \".\", NotificationType.Information, 4000),\n                        nfPodeLancar <> varPodeAntes,\n                        Notify(If(nfPodeLancar, \"Seu acesso foi atualizado: agora você pode lançar em \" & varLocal & \".\", \"Seu acesso foi atualizado: em \" & varLocal & \" agora é só consulta.\"), NotificationType.Information, 4000)\n                    )\n                );\n                If(Concat(colSyncCad, ID & \":\" & Text(Modificado, \"yyyy-mm-dd\
+        \ hh:mm:ss\"), \",\") <> Concat(colCad, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\"), ClearCollect(colCad, colSyncCad);\n                    Set(varLeadPadrao, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"LEAD_TIME_PADRAO\").Valor), 45), 45));\n                    Set(varDiasEntrega, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"DIAS_ENTREGA_PROXIMA\").Valor), 7), 7));\n                    Set(varDiasNecessidade, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"DIAS_NECESSIDADE_SEM_PEDIDO\").Valor), 5), 5));\n                    Set(varHorasEstorno, IfError(Coalesce(Value(LookUp(colCad, Tipo = \"PARAMETRO\" && Title = \"HORAS_ESTORNO_PROPRIO\").Valor), 24), 24)));\n                If(Concat(colSyncItens, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\") <> Concat(colItens, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\"), ClearCollect(colItens, colSyncItens));\n\
+        \                If(Concat(colSyncEstoqueLocal, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\") <> Concat(colEstoqueLocal, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\"), ClearCollect(colEstoqueLocal, colSyncEstoqueLocal));\n                If(Concat(colSyncPedLocal, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\") <> Concat(colPedLocal, ID & \":\" & Text(Modificado, \"yyyy-mm-dd hh:mm:ss\"), \",\"), ClearCollect(colPedLocal, colSyncPedLocal));\n                Set(varUltimaSync, Now())\n            )\n        );\n        Set(varSincronizando, false)\n    )\n)"
+    Children:
+      - conRaizHist:
+          Control: GroupContainer@1.5.0
+          Variant: AutoLayout
+          Properties:
+            LayoutDirection: =LayoutDirection.Horizontal
+            DropShadow: =DropShadow.None
+            Fill: =nfFundo
+            BorderThickness: =0
+            X: =0
+            Y: =0
+            Width: =Parent.Width
+            Height: =Parent.Height
+            LayoutGap: =0
+          Children:
+            - conLateralHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =nfSuperficie
+                  BorderThickness: =0
+                  Visible: =!nfCelular
+                  Width: =If(nfMenuLargo, 240, 84)
+                  LayoutGap: =16
+                  PaddingTop: =16
+                  PaddingBottom: =20
+                  PaddingLeft: =If(nfMenuLargo, 12, 10)
+                  PaddingRight: =If(nfMenuLargo, 16, 10)
+                  AlignInContainer: =AlignInContainer.Stretch
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  FillPortions: =0
+                Children:
+                  - imgLogoLatHist:
+                      Control: Image@2.2.3
+                      Properties:
+                        Image: =MARCA_PREF_RGB
+                        ImagePosition: =ImagePosition.Fit
+                        TabIndex: =-1
+                        BorderThickness: =0
+                        Width: =If(nfMenuLargo, 150, 64)
+                        Height: =If(nfMenuLargo, 72, 31)
+                        AccessibleLabel: ="Logo"
+                        AlignInContainer: =If(nfMenuLargo, AlignInContainer.Start, AlignInContainer.Center)
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                  - galMenuLatHist:
+                      Control: Gallery@2.15.0
+                      Variant: Vertical
+                      Properties:
+                        Items: =nfMenu
+                        TemplatePadding: =0
+                        ShowScrollbar: =false
+                        BorderThickness: =0
+                        Fill: =RGBA(0, 0, 0, 0)
+                        TabIndex: =0
+                        TemplateSize: =48
+                        Height: =CountRows(nfMenu) * 48
+                        AccessibleLabel: ="Menu"
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                      Children:
+                        - conMenuLatSelHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              DropShadow: =DropShadow.None
+                              Fill: =If(ThisItem.Tela = scrHistorico, nfAzulClaro, RGBA(0, 0, 0, 0))
+                              BorderThickness: =0
+                              Width: =Parent.TemplateWidth
+                              Height: =44
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              X: =0
+                              Y: =0
+                        - icoMenuLatHist:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =ThisItem.Icone
+                              Color: =If(ThisItem.Tela = scrHistorico, nfAzul, nfTexto)
+                              Width: =24
+                              Height: =24
+                              TabIndex: =-1
+                              X: =If(nfMenuLargo, 12, (Parent.TemplateWidth - 24) / 2)
+                              Y: =10
+                        - lblMenuLatHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Texto
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =11.25
+                              Color: =If(ThisItem.Tela = scrHistorico, nfAzul, nfTexto)
+                              X: =48
+                              Y: =0
+                              Width: =Parent.TemplateWidth - 84
+                              Height: =44
+                              Visible: =nfMenuLargo
+                              FontWeight: =If(ThisItem.Tela = scrHistorico, FontWeight.Semibold, FontWeight.Normal)
+                        - conMenuLatAvisoHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Horizontal
+                              DropShadow: =DropShadow.None
+                              Fill: =nfVermelho
+                              BorderThickness: =0
+                              X: =Parent.TemplateWidth - 34
+                              Y: =11
+                              Width: =26
+                              Height: =22
+                              Visible: =nfMenuLargo && ThisItem.Aviso > 0
+                              LayoutAlignItems: =LayoutAlignItems.Center
+                              RadiusTopLeft: =11
+                              RadiusTopRight: =11
+                              RadiusBottomLeft: =11
+                              RadiusBottomRight: =11
+                            Children:
+                              - lblMenuLatAvisoHist:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: =Text(ThisItem.Aviso)
+                                    Font: =nfFonte
+                                    PaddingTop: =0
+                                    PaddingBottom: =0
+                                    PaddingLeft: =0
+                                    PaddingRight: =0
+                                    VerticalAlign: =VerticalAlign.Middle
+                                    TabIndex: =-1
+                                    Wrap: =false
+                                    Size: =9
+                                    FontWeight: =FontWeight.Semibold
+                                    Color: =Color.White
+                                    Align: =Align.Center
+                                    FillPortions: =1
+                                    Height: =22
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    AlignInContainer: =AlignInContainer.Center
+                        - conMenuLatPontoHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              DropShadow: =DropShadow.None
+                              Fill: =nfVermelho
+                              BorderThickness: =0
+                              Width: =8
+                              Height: =8
+                              RadiusTopLeft: =4
+                              RadiusTopRight: =4
+                              RadiusBottomLeft: =4
+                              RadiusBottomRight: =4
+                              X: =Parent.TemplateWidth / 2 + 8
+                              Y: =8
+                              Visible: =!nfMenuLargo && ThisItem.Aviso > 0
+                        - btnMenuLatHist:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =0
+                              Y: =0
+                              Width: =Parent.TemplateWidth
+                              Height: =44
+                              OnSelect: =Set(varModoEscolha, ""); Set(varHistBusca, ""); Set(varFiltroPedItem, ""); Set(varEstDetalhe, false); Set(varPedDetalhe, false); Navigate(ThisItem.Tela, ScreenTransition.None)
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 22, 61, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =2
+                              FocusedBorderColor: =nfCiano
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Tooltip: =ThisItem.Texto
+                  - lblEspacoLatHist:
+                      Control: Label@2.5.1
+                      Properties:
+                        Text: =""
+                        Font: =nfFonte
+                        PaddingTop: =0
+                        PaddingBottom: =0
+                        PaddingLeft: =0
+                        PaddingRight: =0
+                        VerticalAlign: =VerticalAlign.Middle
+                        TabIndex: =-1
+                        Wrap: =false
+                        Size: =9.75
+                        Color: =nfTextoSec
+                        FillPortions: =1
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                  - conLocalLatHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: ManualLayout
+                      Properties:
+                        DropShadow: =DropShadow.None
+                        Fill: =nfFundo
+                        BorderThickness: =0
+                        Height: =If(nfMenuLargo, 58, 44)
+                        RadiusTopLeft: =12
+                        RadiusTopRight: =12
+                        RadiusBottomLeft: =12
+                        RadiusBottomRight: =12
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                      Children:
+                        - lblLocalLatRotHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Local"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =9.75
+                              Color: =nfTextoSec
+                              X: =12
+                              Y: =8
+                              Width: =Parent.Width - 40
+                              Height: =18
+                              Visible: =nfMenuLargo
+                        - lblLocalLatHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =varLocal
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =If(nfMenuLargo, 10.5, 8.25)
+                              FontWeight: =FontWeight.Semibold
+                              Color: =nfTexto
+                              X: =If(nfMenuLargo, 12, 4)
+                              Y: =If(nfMenuLargo, 26, 0)
+                              Width: =If(nfMenuLargo, Parent.Width - 44, Parent.Width - 8)
+                              Height: =If(nfMenuLargo, 24, Parent.Height)
+                              Align: =If(nfMenuLargo, Align.Left, Align.Center)
+                        - icoLocalLatHist:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =Icon.ChevronDown
+                              Color: =nfTextoSec
+                              Width: =18
+                              Height: =18
+                              TabIndex: =-1
+                              X: =Parent.Width - 30
+                              Y: =(Parent.Height - 18) / 2
+                              Visible: =nfMenuLargo
+                        - btnLocalLatHist:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =0
+                              Y: =0
+                              Width: =Parent.Width
+                              Height: =Parent.Height
+                              OnSelect: |-
+                                =UpdateContext({locLocal: true})
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 22, 61, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =2
+                              FocusedBorderColor: =nfCiano
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Tooltip: |-
+                                ="Trocar local (agora: " & varLocal & ")"
+                  - conUsuarioLatHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Horizontal
+                        DropShadow: =DropShadow.None
+                        Fill: =RGBA(0, 0, 0, 0)
+                        BorderThickness: =0
+                        Height: =40
+                        LayoutGap: =10
+                        LayoutAlignItems: =LayoutAlignItems.Center
+                        LayoutJustifyContent: =If(nfMenuLargo, LayoutJustifyContent.Start, LayoutJustifyContent.Center)
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                      Children:
+                        - conAvatarLatHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              DropShadow: =DropShadow.None
+                              Fill: =nfAzulClaro
+                              BorderThickness: =0
+                              Width: =36
+                              Height: =36
+                              AlignInContainer: =AlignInContainer.Center
+                              RadiusTopLeft: =18
+                              RadiusTopRight: =18
+                              RadiusBottomLeft: =18
+                              RadiusBottomRight: =18
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              FillPortions: =0
+                            Children:
+                              - lblAvatarLatHist:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: =nfIniciais
+                                    Font: =nfFonte
+                                    PaddingTop: =0
+                                    PaddingBottom: =0
+                                    PaddingLeft: =0
+                                    PaddingRight: =0
+                                    VerticalAlign: =VerticalAlign.Middle
+                                    TabIndex: =-1
+                                    Wrap: =false
+                                    Size: =10.5
+                                    FontWeight: =FontWeight.Semibold
+                                    Color: =nfAzul
+                                    X: =0
+                                    Y: =0
+                                    Width: =36
+                                    Height: =36
+                                    Align: =Align.Center
+                        - conUsuarioLatTxtHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Vertical
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              FillPortions: =1
+                              Visible: =nfMenuLargo
+                              LayoutGap: =0
+                              LayoutJustifyContent: =LayoutJustifyContent.Center
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                              - lblUsuarioLatHist:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: =nfNomeCurto
+                                    Font: =nfFonte
+                                    PaddingTop: =0
+                                    PaddingBottom: =0
+                                    PaddingLeft: =0
+                                    PaddingRight: =0
+                                    VerticalAlign: =VerticalAlign.Middle
+                                    TabIndex: =-1
+                                    Wrap: =false
+                                    Size: =10.5
+                                    FontWeight: =FontWeight.Semibold
+                                    Color: =nfTexto
+                                    Height: =20
+                                    Tooltip: =Coalesce(varUsuario.Nome, nfEmail)
+                                    FillPortions: =0
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    AlignInContainer: =AlignInContainer.Stretch
+                              - lblPerfilLatHist:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: =nfNomePerfil
+                                    Font: =nfFonte
+                                    PaddingTop: =0
+                                    PaddingBottom: =0
+                                    PaddingLeft: =0
+                                    PaddingRight: =0
+                                    VerticalAlign: =VerticalAlign.Middle
+                                    TabIndex: =-1
+                                    Wrap: =false
+                                    Size: =9.75
+                                    Color: =nfTextoSec
+                                    Height: =18
+                                    FillPortions: =0
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    AlignInContainer: =AlignInContainer.Stretch
+            - recLateralLinhaHist:
+                Control: Rectangle@2.3.0
+                Properties:
+                  Fill: =nfLinha
+                  BorderThickness: =0
+                  TabIndex: =-1
+                  Width: =1
+                  Visible: =!nfCelular
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - conPrincipalHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  FillPortions: =1
+                  LayoutGap: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                  - conTopoHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Horizontal
+                        DropShadow: =DropShadow.None
+                        Fill: =RGBA(0, 0, 0, 0)
+                        BorderThickness: =0
+                        Visible: =nfCelular
+                        Height: =60
+                        LayoutJustifyContent: =LayoutJustifyContent.SpaceBetween
+                        LayoutAlignItems: =LayoutAlignItems.Center
+                        PaddingLeft: =Max(4, nfMargem - 12)
+                        PaddingRight: =nfMargem
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                      Children:
+                        - imgLogoTopoHist:
+                            Control: Image@2.2.3
+                            Properties:
+                              Image: =MARCA_PREF_RGB
+                              ImagePosition: =ImagePosition.Fit
+                              TabIndex: =-1
+                              BorderThickness: =0
+                              Width: =108
+                              Height: =52
+                              AccessibleLabel: ="Logo"
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Center
+                        - conTopoDirHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Horizontal
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              Width: =Min(170, 44 + Len(varLocal) * 8.5)
+                              Height: =36
+                              LayoutGap: =8
+                              LayoutAlignItems: =LayoutAlignItems.Center
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              FillPortions: =0
+                              AlignInContainer: =AlignInContainer.Center
+                            Children:
+                              - conLocalTopoHist:
+                                  Control: GroupContainer@1.5.0
+                                  Variant: ManualLayout
+                                  Properties:
+                                    DropShadow: =DropShadow.None
+                                    Fill: =nfSuperficie
+                                    BorderThickness: =0
+                                    Width: =Min(170, 44 + Len(varLocal) * 8.5)
+                                    Height: =36
+                                    RadiusTopLeft: =18
+                                    RadiusTopRight: =18
+                                    RadiusBottomLeft: =18
+                                    RadiusBottomRight: =18
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    FillPortions: =0
+                                    AlignInContainer: =AlignInContainer.Center
+                                  Children:
+                                    - lblLocalTopoHist:
+                                        Control: Label@2.5.1
+                                        Properties:
+                                          Text: =varLocal
+                                          Font: =nfFonte
+                                          PaddingTop: =0
+                                          PaddingBottom: =0
+                                          PaddingLeft: =0
+                                          PaddingRight: =0
+                                          VerticalAlign: =VerticalAlign.Middle
+                                          TabIndex: =-1
+                                          Wrap: =false
+                                          Size: =10.5
+                                          FontWeight: =FontWeight.Semibold
+                                          Color: =nfTexto
+                                          X: =14
+                                          Y: =0
+                                          Width: =Parent.Width - 40
+                                          Height: =Parent.Height
+                                    - icoLocalTopoHist:
+                                        Control: Classic/Icon@2.5.0
+                                        Properties:
+                                          Icon: =Icon.ChevronDown
+                                          Color: =nfTextoSec
+                                          Width: =18
+                                          Height: =18
+                                          TabIndex: =-1
+                                          X: =Parent.Width - 28
+                                          Y: =9
+                                    - btnLocalTopoHist:
+                                        Control: Classic/Button@2.2.0
+                                        Properties:
+                                          Text: =""
+                                          X: =0
+                                          Y: =0
+                                          Width: =Parent.Width
+                                          Height: =Parent.Height
+                                          OnSelect: |-
+                                            =UpdateContext({locLocal: true})
+                                          Fill: =RGBA(0, 0, 0, 0)
+                                          HoverFill: =RGBA(17, 22, 61, 0.04)
+                                          PressedFill: =RGBA(17, 22, 61, 0.08)
+                                          Color: =RGBA(0, 0, 0, 0)
+                                          BorderThickness: =0
+                                          BorderColor: =RGBA(0, 0, 0, 0)
+                                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                          FocusedBorderThickness: =2
+                                          FocusedBorderColor: =nfCiano
+                                          AutoDisableOnSelect: =false
+                                          RadiusTopLeft: =18
+                                          RadiusTopRight: =18
+                                          RadiusBottomLeft: =18
+                                          RadiusBottomRight: =18
+                                          Tooltip: |-
+                                            ="Trocar local (agora: " & varLocal & ")"
+                  - lblAvisoBaseHist:
+                      Control: Label@2.5.1
+                      Properties:
+                        Text: |-
+                          ="Seu e-mail (" & varUsuario.Email & ") não está na base de funcionários: os lançamentos vão sem matrícula. Seu perfil aqui é " & nfNomePerfil & "."
+                        Font: =nfFonte
+                        PaddingTop: =0
+                        PaddingBottom: =0
+                        PaddingLeft: =nfMargem
+                        PaddingRight: =nfMargem
+                        VerticalAlign: =VerticalAlign.Middle
+                        TabIndex: =-1
+                        Wrap: =true
+                        Size: =10.5
+                        Color: =nfAmbarTexto
+                        Visible: =!IsBlank(varUsuario) && !varUsuario.NaBase
+                        Fill: =nfAmbarFundo
+                        Height: =If(nfCelular, 56, 36)
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                  - conConteudoHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Vertical
+                        DropShadow: =DropShadow.None
+                        Fill: =RGBA(0, 0, 0, 0)
+                        BorderThickness: =0
+                        LayoutGap: =14
+                        PaddingTop: =If(nfCelular, 4, 28)
+                        PaddingBottom: =16
+                        PaddingLeft: =nfMargem
+                        PaddingRight: =nfMargem
+                        FillPortions: =1
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                      Children:
+                        - conTitHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Horizontal
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              Height: =62
+                              LayoutGap: =12
+                              LayoutAlignItems: =LayoutAlignItems.Center
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              FillPortions: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                              - conTitTxtHist:
+                                  Control: GroupContainer@1.5.0
+                                  Variant: AutoLayout
+                                  Properties:
+                                    LayoutDirection: =LayoutDirection.Vertical
+                                    DropShadow: =DropShadow.None
+                                    Fill: =RGBA(0, 0, 0, 0)
+                                    BorderThickness: =0
+                                    FillPortions: =1
+                                    LayoutGap: =0
+                                    Height: =62
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    AlignInContainer: =AlignInContainer.Center
+                                  Children:
+                                    - lblTituloHist:
+                                        Control: Label@2.5.1
+                                        Properties:
+                                          Text: ="Histórico"
+                                          Font: =nfFonte
+                                          PaddingTop: =0
+                                          PaddingBottom: =0
+                                          PaddingLeft: =0
+                                          PaddingRight: =0
+                                          VerticalAlign: =VerticalAlign.Middle
+                                          TabIndex: =-1
+                                          Wrap: =false
+                                          Size: =22.5
+                                          FontWeight: =FontWeight.Bold
+                                          Color: =nfMarinho
+                                          Height: =40
+                                          AlignInContainer: =AlignInContainer.Stretch
+                                          FillPortions: =0
+                                          LayoutMinWidth: =0
+                                          LayoutMinHeight: =0
+                                    - lblSubHist:
+                                        Control: Label@2.5.1
+                                        Properties:
+                                          Text: =If(varCarregando, "Atualizando…", varLocal & " · " & If(varHistDias = 0, "hoje", "últimos " & varHistDias & " dias") & If(nfCelular, "", " · toque pra ver ou estornar"))
+                                          Font: =nfFonte
+                                          PaddingTop: =0
+                                          PaddingBottom: =0
+                                          PaddingLeft: =0
+                                          PaddingRight: =0
+                                          VerticalAlign: =VerticalAlign.Middle
+                                          TabIndex: =-1
+                                          Wrap: =false
+                                          Size: =11.25
+                                          Color: =nfTextoSec
+                                          Height: =22
+                                          AlignInContainer: =AlignInContainer.Stretch
+                                          FillPortions: =0
+                                          LayoutMinWidth: =0
+                                          LayoutMinHeight: =0
+                        - conFiltrosHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Vertical
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              LayoutGap: =10
+                              Height: =If(nfDuasColunas, 44, 44 + 10 + 36) + 10 + 36
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              FillPortions: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                              - conFiltros1Hist:
+                                  Control: GroupContainer@1.5.0
+                                  Variant: AutoLayout
+                                  Properties:
+                                    LayoutDirection: =If(nfDuasColunas, LayoutDirection.Horizontal, LayoutDirection.Vertical)
+                                    DropShadow: =DropShadow.None
+                                    Fill: =RGBA(0, 0, 0, 0)
+                                    BorderThickness: =0
+                                    LayoutGap: =10
+                                    Height: =If(nfDuasColunas, 44, 44 + 10 + 36)
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    FillPortions: =0
+                                    AlignInContainer: =AlignInContainer.Stretch
+                                  Children:
+                                    - conBuscaHist:
+                                        Control: GroupContainer@1.5.0
+                                        Variant: AutoLayout
+                                        Properties:
+                                          LayoutDirection: =LayoutDirection.Horizontal
+                                          DropShadow: =DropShadow.None
+                                          Fill: =nfSuperficie
+                                          BorderThickness: =0
+                                          Height: =44
+                                          LayoutGap: =6
+                                          LayoutAlignItems: =LayoutAlignItems.Center
+                                          PaddingTop: =0
+                                          PaddingRight: =4
+                                          PaddingBottom: =0
+                                          PaddingLeft: =12
+                                          RadiusTopLeft: =12
+                                          RadiusTopRight: =12
+                                          RadiusBottomLeft: =12
+                                          RadiusBottomRight: =12
+                                          FillPortions: =If(nfDuasColunas, 1, 0)
+                                          AlignInContainer: =If(nfDuasColunas, AlignInContainer.Center, AlignInContainer.Stretch)
+                                          LayoutMinWidth: =0
+                                          LayoutMinHeight: =0
+                                        Children:
+                                          - icoconBuscaHist:
+                                              Control: Classic/Icon@2.5.0
+                                              Properties:
+                                                Icon: =Icon.Search
+                                                Color: =nfTextoSec
+                                                Width: =18
+                                                Height: =18
+                                                TabIndex: =-1
+                                                FillPortions: =0
+                                                AlignInContainer: =AlignInContainer.Center
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                                          - txtBuscaHist:
+                                              Control: Classic/TextInput@2.3.2
+                                              Properties:
+                                                HintText: ="Buscar item ou pessoa"
+                                                Default: =varHistBusca
+                                                Font: =nfFonte
+                                                Size: =12
+                                                Color: =nfTexto
+                                                Height: =40
+                                                Fill: =RGBA(0, 0, 0, 0)
+                                                HoverFill: =RGBA(0, 0, 0, 0)
+                                                BorderThickness: =0
+                                                BorderColor: =RGBA(0, 0, 0, 0)
+                                                HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                                FocusedBorderColor: =nfAzul
+                                                FocusedBorderThickness: =2
+                                                PaddingLeft: =4
+                                                PaddingRight: =14
+                                                DisabledFill: =nfFundo
+                                                DisabledColor: =nfTextoSec
+                                                DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                                                RadiusTopLeft: =12
+                                                RadiusTopRight: =12
+                                                RadiusBottomLeft: =12
+                                                RadiusBottomRight: =12
+                                                Clear: =true
+                                                FillPortions: =1
+                                                AccessibleLabel: ="Buscar no histórico"
+                                                DelayOutput: =true
+                                                AlignInContainer: =AlignInContainer.Center
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                                    - conPeriodoHist:
+                                        Control: GroupContainer@1.5.0
+                                        Variant: AutoLayout
+                                        Properties:
+                                          LayoutDirection: =LayoutDirection.Horizontal
+                                          DropShadow: =DropShadow.None
+                                          Fill: =nfSegmento
+                                          BorderThickness: =0
+                                          Height: =36
+                                          LayoutGap: =2
+                                          LayoutAlignItems: =LayoutAlignItems.Center
+                                          PaddingTop: =3
+                                          PaddingRight: =3
+                                          PaddingBottom: =3
+                                          PaddingLeft: =3
+                                          RadiusTopLeft: =10
+                                          RadiusTopRight: =10
+                                          RadiusBottomLeft: =10
+                                          RadiusBottomRight: =10
+                                          Width: =360
+                                          AlignInContainer: =If(nfDuasColunas, AlignInContainer.Center, AlignInContainer.Stretch)
+                                          LayoutMinWidth: =0
+                                          LayoutMinHeight: =0
+                                          FillPortions: =0
+                                        Children:
+                                          - btnPeriodoHistHoje:
+                                              Control: Classic/Button@2.2.0
+                                              Properties:
+                                                Text: ="Hoje"
+                                                OnSelect: |-
+                                                  =Set(varHistDias, 0);
+                                                  Set(varCarregandoHist, true);
+                                                  ClearCollect(
+                                                      colHist,
+                                                      Sort(
+                                                          Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)),
+                                                          DataHoraMov,
+                                                          SortOrder.Descending
+                                                      )
+                                                  );
+                                                  Set(varCarregandoHist, false)
+                                                Font: =nfFonte
+                                                Size: =9.75
+                                                FontWeight: =If(varHistDias = 0, FontWeight.Semibold, FontWeight.Normal)
+                                                Fill: =If(varHistDias = 0, nfSuperficie, RGBA(0, 0, 0, 0))
+                                                Color: =nfTexto
+                                                HoverFill: =If(varHistDias = 0, nfSuperficie, RGBA(255, 255, 255, 0.55))
+                                                HoverColor: =nfTexto
+                                                PressedFill: =nfSuperficie
+                                                PressedColor: =nfTexto
+                                                BorderThickness: =0
+                                                BorderColor: =RGBA(0, 0, 0, 0)
+                                                HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                                PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                                FocusedBorderThickness: =2
+                                                FocusedBorderColor: =nfCiano
+                                                AutoDisableOnSelect: =false
+                                                FillPortions: =1
+                                                Height: =30
+                                                AlignInContainer: =AlignInContainer.Center
+                                                PaddingTop: =0
+                                                PaddingRight: =6
+                                                PaddingBottom: =0
+                                                PaddingLeft: =6
+                                                RadiusTopLeft: =8
+                                                RadiusTopRight: =8
+                                                RadiusBottomLeft: =8
+                                                RadiusBottomRight: =8
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                                          - btnPeriodoHist7:
+                                              Control: Classic/Button@2.2.0
+                                              Properties:
+                                                Text: ="7 dias"
+                                                OnSelect: |-
+                                                  =Set(varHistDias, 7);
+                                                  Set(varCarregandoHist, true);
+                                                  ClearCollect(
+                                                      colHist,
+                                                      Sort(
+                                                          Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)),
+                                                          DataHoraMov,
+                                                          SortOrder.Descending
+                                                      )
+                                                  );
+                                                  Set(varCarregandoHist, false)
+                                                Font: =nfFonte
+                                                Size: =9.75
+                                                FontWeight: =If(varHistDias = 7, FontWeight.Semibold, FontWeight.Normal)
+                                                Fill: =If(varHistDias = 7, nfSuperficie, RGBA(0, 0, 0, 0))
+                                                Color: =nfTexto
+                                                HoverFill: =If(varHistDias = 7, nfSuperficie, RGBA(255, 255, 255, 0.55))
+                                                HoverColor: =nfTexto
+                                                PressedFill: =nfSuperficie
+                                                PressedColor: =nfTexto
+                                                BorderThickness: =0
+                                                BorderColor: =RGBA(0, 0, 0, 0)
+                                                HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                                PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                                FocusedBorderThickness: =2
+                                                FocusedBorderColor: =nfCiano
+                                                AutoDisableOnSelect: =false
+                                                FillPortions: =1
+                                                Height: =30
+                                                AlignInContainer: =AlignInContainer.Center
+                                                PaddingTop: =0
+                                                PaddingRight: =6
+                                                PaddingBottom: =0
+                                                PaddingLeft: =6
+                                                RadiusTopLeft: =8
+                                                RadiusTopRight: =8
+                                                RadiusBottomLeft: =8
+                                                RadiusBottomRight: =8
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                                          - btnPeriodoHist30:
+                                              Control: Classic/Button@2.2.0
+                                              Properties:
+                                                Text: ="30 dias"
+                                                OnSelect: |-
+                                                  =Set(varHistDias, 30);
+                                                  Set(varCarregandoHist, true);
+                                                  ClearCollect(
+                                                      colHist,
+                                                      Sort(
+                                                          Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)),
+                                                          DataHoraMov,
+                                                          SortOrder.Descending
+                                                      )
+                                                  );
+                                                  Set(varCarregandoHist, false)
+                                                Font: =nfFonte
+                                                Size: =9.75
+                                                FontWeight: =If(varHistDias = 30, FontWeight.Semibold, FontWeight.Normal)
+                                                Fill: =If(varHistDias = 30, nfSuperficie, RGBA(0, 0, 0, 0))
+                                                Color: =nfTexto
+                                                HoverFill: =If(varHistDias = 30, nfSuperficie, RGBA(255, 255, 255, 0.55))
+                                                HoverColor: =nfTexto
+                                                PressedFill: =nfSuperficie
+                                                PressedColor: =nfTexto
+                                                BorderThickness: =0
+                                                BorderColor: =RGBA(0, 0, 0, 0)
+                                                HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                                PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                                FocusedBorderThickness: =2
+                                                FocusedBorderColor: =nfCiano
+                                                AutoDisableOnSelect: =false
+                                                FillPortions: =1
+                                                Height: =30
+                                                AlignInContainer: =AlignInContainer.Center
+                                                PaddingTop: =0
+                                                PaddingRight: =6
+                                                PaddingBottom: =0
+                                                PaddingLeft: =6
+                                                RadiusTopLeft: =8
+                                                RadiusTopRight: =8
+                                                RadiusBottomLeft: =8
+                                                RadiusBottomRight: =8
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                                          - btnPeriodoHist90:
+                                              Control: Classic/Button@2.2.0
+                                              Properties:
+                                                Text: ="90 dias"
+                                                OnSelect: |-
+                                                  =Set(varHistDias, 90);
+                                                  Set(varCarregandoHist, true);
+                                                  ClearCollect(
+                                                      colHist,
+                                                      Sort(
+                                                          Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)),
+                                                          DataHoraMov,
+                                                          SortOrder.Descending
+                                                      )
+                                                  );
+                                                  Set(varCarregandoHist, false)
+                                                Font: =nfFonte
+                                                Size: =9.75
+                                                FontWeight: =If(varHistDias = 90, FontWeight.Semibold, FontWeight.Normal)
+                                                Fill: =If(varHistDias = 90, nfSuperficie, RGBA(0, 0, 0, 0))
+                                                Color: =nfTexto
+                                                HoverFill: =If(varHistDias = 90, nfSuperficie, RGBA(255, 255, 255, 0.55))
+                                                HoverColor: =nfTexto
+                                                PressedFill: =nfSuperficie
+                                                PressedColor: =nfTexto
+                                                BorderThickness: =0
+                                                BorderColor: =RGBA(0, 0, 0, 0)
+                                                HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                                PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                                FocusedBorderThickness: =2
+                                                FocusedBorderColor: =nfCiano
+                                                AutoDisableOnSelect: =false
+                                                FillPortions: =1
+                                                Height: =30
+                                                AlignInContainer: =AlignInContainer.Center
+                                                PaddingTop: =0
+                                                PaddingRight: =6
+                                                PaddingBottom: =0
+                                                PaddingLeft: =6
+                                                RadiusTopLeft: =8
+                                                RadiusTopRight: =8
+                                                RadiusBottomLeft: =8
+                                                RadiusBottomRight: =8
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                              - galTiposHist:
+                                  Control: Gallery@2.15.0
+                                  Variant: Horizontal
+                                  Properties:
+                                    Items: =nfTiposHist
+                                    TemplatePadding: =0
+                                    ShowScrollbar: =false
+                                    BorderThickness: =0
+                                    Fill: =RGBA(0, 0, 0, 0)
+                                    TabIndex: =0
+                                    TemplateSize: =128
+                                    Height: =36
+                                    AccessibleLabel: ="Tipo"
+                                    FillPortions: =0
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    AlignInContainer: =AlignInContainer.Stretch
+                                  Children:
+                                    - btnTipoHist:
+                                        Control: Classic/Button@2.2.0
+                                        Properties:
+                                          Text: =ThisItem.Texto
+                                          OnSelect: =Set(varHistTipo, ThisItem.Id)
+                                          Font: =nfFonte
+                                          Size: =10.5
+                                          FontWeight: =If(varHistTipo = ThisItem.Id, FontWeight.Semibold, FontWeight.Normal)
+                                          Fill: =If(varHistTipo = ThisItem.Id, nfAzul, nfSuperficie)
+                                          Color: =If(varHistTipo = ThisItem.Id, Color.White, nfTexto)
+                                          HoverFill: =If(varHistTipo = ThisItem.Id, nfAzulEscuro, nfAzulClaro)
+                                          HoverColor: =If(varHistTipo = ThisItem.Id, Color.White, nfTexto)
+                                          PressedFill: =nfMarinho
+                                          PressedColor: =Color.White
+                                          BorderThickness: =0
+                                          BorderColor: =RGBA(0, 0, 0, 0)
+                                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                          FocusedBorderThickness: =2
+                                          FocusedBorderColor: =nfCiano
+                                          AutoDisableOnSelect: =false
+                                          X: =0
+                                          Y: =0
+                                          Width: =Parent.TemplateWidth - 8
+                                          Height: =36
+                                          PaddingTop: =0
+                                          PaddingRight: =10
+                                          PaddingBottom: =0
+                                          PaddingLeft: =10
+                                          RadiusTopLeft: =18
+                                          RadiusTopRight: =18
+                                          RadiusBottomLeft: =18
+                                          RadiusBottomRight: =18
+                        - conLimiteHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Horizontal
+                              DropShadow: =DropShadow.None
+                              Fill: =nfAmbarFundo
+                              BorderThickness: =0
+                              LayoutAlignItems: =LayoutAlignItems.Stretch
+                              PaddingTop: =8
+                              PaddingRight: =14
+                              PaddingBottom: =8
+                              PaddingLeft: =14
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Visible: =CountRows(colHist) >= 2000
+                              Height: =44
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              FillPortions: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                              - lblLimiteHist:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: ="Mostrando os " & CountRows(colHist) & " lançamentos mais recentes. Diminua o período pra ver tudo."
+                                    Font: =nfFonte
+                                    PaddingTop: =0
+                                    PaddingBottom: =0
+                                    PaddingLeft: =0
+                                    PaddingRight: =0
+                                    VerticalAlign: =VerticalAlign.Middle
+                                    TabIndex: =-1
+                                    Wrap: =true
+                                    Size: =10.5
+                                    Color: =nfAmbarTexto
+                                    FillPortions: =1
+                                    AlignInContainer: =AlignInContainer.Stretch
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                        - conPainelHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Vertical
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              FillPortions: =1
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                              - conListaHist:
+                                  Control: GroupContainer@1.5.0
+                                  Variant: ManualLayout
+                                  Properties:
+                                    DropShadow: =DropShadow.None
+                                    Fill: =nfSuperficie
+                                    BorderThickness: =0
+                                    Height: |-
+                                      =If(IsEmpty(Filter(
+                                          AddColumns(colHist As h, NomeItem, Coalesce(LookUp(colItens, Title = h.CodItem).'Nome (field_1)', h.CodItem)),
+                                          (varHistTipo = "TODOS" || Tipo = varHistTipo || (varHistTipo = "TRANSF" && (Tipo = "TRANSF_SAIDA" || Tipo = "TRANSF_ENTRADA"))) &&
+                                          (IsBlank(Trim(txtBuscaHist.Text)) || Trim(txtBuscaHist.Text) in CodItem || Trim(txtBuscaHist.Text) in NomeItem || Trim(txtBuscaHist.Text) in NomeUsuario)
+                                      )), 140, Min(CountRows(Filter(
+                                          AddColumns(colHist As h, NomeItem, Coalesce(LookUp(colItens, Title = h.CodItem).'Nome (field_1)', h.CodItem)),
+                                          (varHistTipo = "TODOS" || Tipo = varHistTipo || (varHistTipo = "TRANSF" && (Tipo = "TRANSF_SAIDA" || Tipo = "TRANSF_ENTRADA"))) &&
+                                          (IsBlank(Trim(txtBuscaHist.Text)) || Trim(txtBuscaHist.Text) in CodItem || Trim(txtBuscaHist.Text) in NomeItem || Trim(txtBuscaHist.Text) in NomeUsuario)
+                                      )) * If(nfCelular, 80, 68), Parent.Height))
+                                    AlignInContainer: =AlignInContainer.Stretch
+                                    RadiusTopLeft: =16
+                                    RadiusTopRight: =16
+                                    RadiusBottomLeft: =16
+                                    RadiusBottomRight: =16
+                                    LayoutMinWidth: =0
+                                    LayoutMinHeight: =0
+                                    FillPortions: =0
+                                  Children:
+                                    - galHist:
+                                        Control: Gallery@2.15.0
+                                        Variant: Vertical
+                                        Properties:
+                                          Items: |-
+                                            =Filter(
+                                                AddColumns(colHist As h, NomeItem, Coalesce(LookUp(colItens, Title = h.CodItem).'Nome (field_1)', h.CodItem)),
+                                                (varHistTipo = "TODOS" || Tipo = varHistTipo || (varHistTipo = "TRANSF" && (Tipo = "TRANSF_SAIDA" || Tipo = "TRANSF_ENTRADA"))) &&
+                                                (IsBlank(Trim(txtBuscaHist.Text)) || Trim(txtBuscaHist.Text) in CodItem || Trim(txtBuscaHist.Text) in NomeItem || Trim(txtBuscaHist.Text) in NomeUsuario)
+                                            )
+                                          TemplatePadding: =0
+                                          ShowScrollbar: =true
+                                          BorderThickness: =0
+                                          Fill: =RGBA(0, 0, 0, 0)
+                                          TabIndex: =0
+                                          TemplateSize: =If(nfCelular, 80, 68)
+                                          X: =0
+                                          Y: =-1
+                                          Width: =Parent.Width
+                                          Height: =Parent.Height + 1
+                                          AccessibleLabel: ="Movimentações"
+                                        Children:
+                                          - recSepHist:
+                                              Control: Rectangle@2.3.0
+                                              Properties:
+                                                Fill: =nfLinha
+                                                BorderThickness: =0
+                                                TabIndex: =-1
+                                                X: =62
+                                                Y: =0
+                                                Width: =Parent.TemplateWidth - 62
+                                                Height: =1
+                                          - conIcoHist:
+                                              Control: GroupContainer@1.5.0
+                                              Variant: ManualLayout
+                                              Properties:
+                                                DropShadow: =DropShadow.None
+                                                Fill: =Switch(ThisItem.Tipo, "AJUSTE", nfAmbarFundo, "ESTORNO", nfCampo, If(LookUp(nfNomeTipoMov, Id = ThisItem.Tipo).Entrada, nfVerdeFundo, nfAzulClaro))
+                                                BorderThickness: =0
+                                                X: =14
+                                                Y: =(Parent.TemplateHeight - 36) / 2
+                                                Width: =36
+                                                Height: =36
+                                                RadiusTopLeft: =18
+                                                RadiusTopRight: =18
+                                                RadiusBottomLeft: =18
+                                                RadiusBottomRight: =18
+                                              Children:
+                                                - icoHist:
+                                                    Control: Classic/Icon@2.5.0
+                                                    Properties:
+                                                      Icon: =Switch(ThisItem.Tipo, "AJUSTE", Icon.Edit, "ESTORNO", Icon.Undo, "SALDO_INICIAL", Icon.Add, If(LookUp(nfNomeTipoMov, Id = ThisItem.Tipo).Entrada, Icon.ArrowDown, Icon.ArrowUp))
+                                                      Color: =Switch(ThisItem.Tipo, "AJUSTE", nfAmbarTexto, "ESTORNO", nfTextoSec, If(LookUp(nfNomeTipoMov, Id = ThisItem.Tipo).Entrada, nfVerde, nfAzul))
+                                                      Width: =18
+                                                      Height: =18
+                                                      TabIndex: =-1
+                                                      X: =9
+                                                      Y: =9
+                                                      Rotation: =If(ThisItem.Tipo = "AJUSTE" || ThisItem.Tipo = "ESTORNO" || ThisItem.Tipo = "SALDO_INICIAL", 0, 45)
+                                          - lblItemHist:
+                                              Control: Label@2.5.1
+                                              Properties:
+                                                Text: =ThisItem.NomeItem
+                                                Font: =nfFonte
+                                                PaddingTop: =0
+                                                PaddingBottom: =0
+                                                PaddingLeft: =0
+                                                PaddingRight: =0
+                                                VerticalAlign: =VerticalAlign.Middle
+                                                TabIndex: =-1
+                                                Wrap: =false
+                                                Size: =12
+                                                FontWeight: =FontWeight.Semibold
+                                                Color: =If(ThisItem.Estornada, nfTextoSec, nfTexto)
+                                                X: =62
+                                                Y: =10
+                                                Width: =Parent.TemplateWidth - 62 - 86
+                                                Height: =22
+                                          - lblDetHist:
+                                              Control: Label@2.5.1
+                                              Properties:
+                                                Text: =If(ThisItem.StatusGravacao = "FALHA_SALDO", "Falha de saldo · ", ThisItem.Estornada, "Estornada · ", "") & LookUp(nfNomeTipoMov, Id = ThisItem.Tipo).Texto & If(IsBlank(ThisItem.CodSala), "", " · sala " & ThisItem.CodSala) & If(IsBlank(ThisItem.CodLocalContraparte), "", If(ThisItem.Tipo = "TRANSF_SAIDA", " · pra ", " · de ") & ThisItem.CodLocalContraparte) & If(nfCelular, "", " · " & First(Split(ThisItem.NomeUsuario, " ")).Value & " · " & Text(ThisItem.DataHoraMov, "dd/mm hh:mm"))
+                                                Font: =nfFonte
+                                                PaddingTop: =0
+                                                PaddingBottom: =0
+                                                PaddingLeft: =0
+                                                PaddingRight: =0
+                                                VerticalAlign: =VerticalAlign.Middle
+                                                TabIndex: =-1
+                                                Wrap: =false
+                                                Size: =10.5
+                                                Color: =If(ThisItem.StatusGravacao = "FALHA_SALDO", nfVermelhoTexto, nfTextoSec)
+                                                X: =62
+                                                Y: =32
+                                                Width: =Parent.TemplateWidth - 62 - 86
+                                                Height: =20
+                                          - lblQuemHist:
+                                              Control: Label@2.5.1
+                                              Properties:
+                                                Text: =First(Split(ThisItem.NomeUsuario, " ")).Value & " · " & Text(ThisItem.DataHoraMov, "dd/mm hh:mm")
+                                                Font: =nfFonte
+                                                PaddingTop: =0
+                                                PaddingBottom: =0
+                                                PaddingLeft: =0
+                                                PaddingRight: =0
+                                                VerticalAlign: =VerticalAlign.Middle
+                                                TabIndex: =-1
+                                                Wrap: =false
+                                                Size: =9.75
+                                                Color: =nfTextoSec
+                                                X: =62
+                                                Y: =52
+                                                Width: =Parent.TemplateWidth - 62 - 86
+                                                Height: =18
+                                                Visible: =nfCelular
+                                          - lblQtdHist:
+                                              Control: Label@2.5.1
+                                              Properties:
+                                                Text: =If(ThisItem.QtdEfeito > 0, "+", ThisItem.QtdEfeito < 0, "−", "") & Abs(ThisItem.QtdEfeito)
+                                                Font: =nfFonte
+                                                PaddingTop: =0
+                                                PaddingBottom: =0
+                                                PaddingLeft: =0
+                                                PaddingRight: =0
+                                                VerticalAlign: =VerticalAlign.Middle
+                                                TabIndex: =-1
+                                                Wrap: =false
+                                                Size: =13.5
+                                                FontWeight: =FontWeight.Bold
+                                                Color: =If(ThisItem.Estornada, nfTextoSec, ThisItem.QtdEfeito > 0, nfVerde, nfTexto)
+                                                X: =Parent.TemplateWidth - 82
+                                                Y: =10
+                                                Width: =70
+                                                Height: =26
+                                                Align: =Align.Right
+                                                Strikethrough: =ThisItem.Estornada
+                                          - lblSaldoHist:
+                                              Control: Label@2.5.1
+                                              Properties:
+                                                Text: =ThisItem.SaldoAnterior & " → " & ThisItem.SaldoPosterior
+                                                Font: =nfFonte
+                                                PaddingTop: =0
+                                                PaddingBottom: =0
+                                                PaddingLeft: =0
+                                                PaddingRight: =0
+                                                VerticalAlign: =VerticalAlign.Middle
+                                                TabIndex: =-1
+                                                Wrap: =false
+                                                Size: =9.75
+                                                Color: =nfTextoSec
+                                                X: =Parent.TemplateWidth - 82
+                                                Y: =36
+                                                Width: =70
+                                                Height: =18
+                                                Align: =Align.Right
+                                          - btnLinhaHist:
+                                              Control: Classic/Button@2.2.0
+                                              Properties:
+                                                Text: =""
+                                                X: =6
+                                                Y: =2
+                                                Width: =Parent.TemplateWidth - 12
+                                                Height: =Parent.TemplateHeight - 4
+                                                OnSelect: |-
+                                                  =Set(varMovSel, ThisItem); UpdateContext({locFolha: "EST", locTeclado: false}); Reset(txtMotivoEstHist)
+                                                Fill: =RGBA(0, 0, 0, 0)
+                                                HoverFill: =RGBA(17, 22, 61, 0.04)
+                                                PressedFill: =RGBA(17, 22, 61, 0.08)
+                                                Color: =RGBA(0, 0, 0, 0)
+                                                BorderThickness: =0
+                                                BorderColor: =RGBA(0, 0, 0, 0)
+                                                HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                                PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                                FocusedBorderThickness: =2
+                                                FocusedBorderColor: =nfCiano
+                                                AutoDisableOnSelect: =false
+                                                RadiusTopLeft: =12
+                                                RadiusTopRight: =12
+                                                RadiusBottomLeft: =12
+                                                RadiusBottomRight: =12
+                                                Tooltip: |-
+                                                  ="Ver lançamento #" & ThisItem.ID
+                                    - conVazioHist:
+                                        Control: GroupContainer@1.5.0
+                                        Variant: AutoLayout
+                                        Properties:
+                                          LayoutDirection: =LayoutDirection.Vertical
+                                          DropShadow: =DropShadow.None
+                                          Fill: =RGBA(0, 0, 0, 0)
+                                          BorderThickness: =0
+                                          X: =0
+                                          Y: =0
+                                          Width: =Parent.Width
+                                          Height: =Parent.Height
+                                          Visible: |-
+                                            =IsEmpty(Filter(
+                                                AddColumns(colHist As h, NomeItem, Coalesce(LookUp(colItens, Title = h.CodItem).'Nome (field_1)', h.CodItem)),
+                                                (varHistTipo = "TODOS" || Tipo = varHistTipo || (varHistTipo = "TRANSF" && (Tipo = "TRANSF_SAIDA" || Tipo = "TRANSF_ENTRADA"))) &&
+                                                (IsBlank(Trim(txtBuscaHist.Text)) || Trim(txtBuscaHist.Text) in CodItem || Trim(txtBuscaHist.Text) in NomeItem || Trim(txtBuscaHist.Text) in NomeUsuario)
+                                            ))
+                                          LayoutGap: =4
+                                          LayoutJustifyContent: =LayoutJustifyContent.Center
+                                        Children:
+                                          - lblVazioHist:
+                                              Control: Label@2.5.1
+                                              Properties:
+                                                Text: =If(varCarregandoHist, "Carregando…", "Nenhuma movimentação com esse filtro")
+                                                Font: =nfFonte
+                                                PaddingTop: =0
+                                                PaddingBottom: =0
+                                                PaddingLeft: =0
+                                                PaddingRight: =0
+                                                VerticalAlign: =VerticalAlign.Middle
+                                                TabIndex: =-1
+                                                Wrap: =false
+                                                Size: =12
+                                                FontWeight: =FontWeight.Semibold
+                                                Color: =nfTexto
+                                                Align: =Align.Center
+                                                Height: =24
+                                                FillPortions: =0
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                                                AlignInContainer: =AlignInContainer.Stretch
+                                          - lblVazioSubHist:
+                                              Control: Label@2.5.1
+                                              Properties:
+                                                Text: =If(varCarregandoHist, "", "Tente outro período ou o tipo Tudo.")
+                                                Font: =nfFonte
+                                                PaddingTop: =0
+                                                PaddingBottom: =0
+                                                PaddingLeft: =0
+                                                PaddingRight: =0
+                                                VerticalAlign: =VerticalAlign.Middle
+                                                TabIndex: =-1
+                                                Wrap: =false
+                                                Size: =10.5
+                                                Color: =nfTextoSec
+                                                Align: =Align.Center
+                                                Height: =20
+                                                FillPortions: =0
+                                                LayoutMinWidth: =0
+                                                LayoutMinHeight: =0
+                                                AlignInContainer: =AlignInContainer.Stretch
+                  - recAbasLinhaHist:
+                      Control: Rectangle@2.3.0
+                      Properties:
+                        Fill: =nfLinha
+                        BorderThickness: =0
+                        TabIndex: =-1
+                        Height: =1
+                        Visible: =nfCelular
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                  - galAbasHist:
+                      Control: Gallery@2.15.0
+                      Variant: Horizontal
+                      Properties:
+                        Items: =nfMenu
+                        TemplatePadding: =0
+                        ShowScrollbar: =false
+                        BorderThickness: =0
+                        Fill: =nfSuperficie
+                        TabIndex: =0
+                        Visible: =nfCelular
+                        TemplateSize: =Self.Width / Max(1, CountRows(nfMenu))
+                        Height: =64
+                        AccessibleLabel: ="Menu"
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        AlignInContainer: =AlignInContainer.Stretch
+                      Children:
+                        - icoAbaHist:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =ThisItem.Icone
+                              Color: =If(ThisItem.Tela = scrHistorico, nfAzul, nfTextoSec)
+                              Width: =24
+                              Height: =24
+                              TabIndex: =-1
+                              X: =(Parent.TemplateWidth - 24) / 2
+                              Y: =9
+                        - conAbaPontoHist:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              DropShadow: =DropShadow.None
+                              Fill: =nfVermelho
+                              BorderThickness: =0
+                              Width: =8
+                              Height: =8
+                              RadiusTopLeft: =4
+                              RadiusTopRight: =4
+                              RadiusBottomLeft: =4
+                              RadiusBottomRight: =4
+                              X: =Parent.TemplateWidth / 2 + 10
+                              Y: =7
+                              Visible: =ThisItem.Aviso > 0
+                        - lblAbaHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Texto
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =8.25
+                              Color: =If(ThisItem.Tela = scrHistorico, nfAzul, nfTextoSec)
+                              X: =0
+                              Y: =36
+                              Width: =Parent.TemplateWidth
+                              Height: =18
+                              Align: =Align.Center
+                              FontWeight: =If(ThisItem.Tela = scrHistorico, FontWeight.Semibold, FontWeight.Normal)
+                        - btnAbaHist:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =0
+                              Y: =0
+                              Width: =Parent.TemplateWidth
+                              Height: =Parent.TemplateHeight
+                              OnSelect: =Set(varModoEscolha, ""); Set(varHistBusca, ""); Set(varFiltroPedItem, ""); Set(varEstDetalhe, false); Set(varPedDetalhe, false); Navigate(ThisItem.Tela, ScreenTransition.None)
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 60, 234, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =2
+                              FocusedBorderColor: =nfCiano
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =0
+                              RadiusTopRight: =0
+                              RadiusBottomLeft: =0
+                              RadiusBottomRight: =0
+                              Tooltip: =ThisItem.Texto
+      - recVeuHist:
+          Control: Rectangle@2.3.0
+          Properties:
+            Fill: =nfVeu
+            BorderThickness: =0
+            TabIndex: =-1
+            X: =0
+            Y: =0
+            Width: =Parent.Width
+            Height: =Parent.Height
+            Visible: =(locFolha = "EST") || (locLocal)
+            OnSelect: |-
+              =If(!varGravando, UpdateContext({locFolha: "", locLocal: false, locTeclado: false}))
+            HoverFill: =nfVeu
+            PressedFill: =nfVeu
+      - conFolhaEstHist:
+          Control: GroupContainer@1.5.0
+          Variant: AutoLayout
+          Properties:
+            LayoutDirection: =LayoutDirection.Vertical
+            DropShadow: =DropShadow.None
+            Fill: =nfSuperficie
+            BorderThickness: =0
+            X: =If(nfCelular, 0, (Parent.Width - Self.Width) / 2)
+            Y: =If(nfCelular && locTeclado, 36, nfCelular, Parent.Height - Self.Height, (Parent.Height - Self.Height) / 2)
+            Width: =If(nfCelular, Parent.Width, Min(520, Parent.Width - 48))
+            Height: =Min(If(nfCelular, 10 + 5 + 16, 22) + 50 + 16 + (2 * (0) - 14 + (5 * 50) + 14 + If(IsBlank(nfBloqueioEstorno), If(nfCelular, 64, 44) + 14, 0) + If(!IsBlank(nfBloqueioEstorno), If(nfCelular, 64, 44) + 14, 0) + If(IsBlank(nfBloqueioEstorno), 20 + 6 + 48 + 14, 0)) + 16 + (Max(0, If(IsBlank(nfBloqueioEstorno), 50 + 10, 0) + (50) + 10 - 10)) + If(nfCelular, 24, 22), Parent.Height - If(nfCelular, 36, 48))
+            Visible: =locFolha = "EST"
+            LayoutGap: =16
+            PaddingTop: =If(nfCelular, 10, 22)
+            PaddingBottom: =If(nfCelular, 24, 22)
+            PaddingLeft: =If(nfCelular, 20, 24)
+            PaddingRight: =If(nfCelular, 20, 24)
+            RadiusTopLeft: =24
+            RadiusTopRight: =24
+            RadiusBottomLeft: =If(nfCelular, 0, 24)
+            RadiusBottomRight: =If(nfCelular, 0, 24)
+          Children:
+            - conAlcaEstHist:
+                Control: GroupContainer@1.5.0
+                Variant: ManualLayout
+                Properties:
+                  DropShadow: =DropShadow.None
+                  Fill: =nfAlca
+                  BorderThickness: =0
+                  Width: =36
+                  Height: =5
+                  RadiusTopLeft: =3
+                  RadiusTopRight: =3
+                  RadiusBottomLeft: =3
+                  RadiusBottomRight: =3
+                  Visible: =nfCelular
+                  AlignInContainer: =AlignInContainer.Center
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  FillPortions: =0
+            - conCabEstHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Horizontal
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  Height: =50
+                  LayoutGap: =12
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  FillPortions: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                  - conTitEstHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Vertical
+                        DropShadow: =DropShadow.None
+                        Fill: =RGBA(0, 0, 0, 0)
+                        BorderThickness: =0
+                        FillPortions: =1
+                        LayoutGap: =2
+                        AlignInContainer: =AlignInContainer.Stretch
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                      Children:
+                        - lblTitEstHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: |-
+                                =LookUp(nfNomeTipoMov, Id = varMovSel.Tipo).Texto & " · #" & varMovSel.ID
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =15
+                              FontWeight: =FontWeight.Bold
+                              Color: =nfTexto
+                              Height: =28
+                              AlignInContainer: =AlignInContainer.Stretch
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                        - lblSubEstHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =varMovSel.NomeItem
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =10.5
+                              Color: =nfTextoSec
+                              Height: =20
+                              AlignInContainer: =AlignInContainer.Stretch
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                  - conFechaEstHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: ManualLayout
+                      Properties:
+                        DropShadow: =DropShadow.None
+                        Fill: =nfCampo
+                        BorderThickness: =0
+                        Width: =32
+                        Height: =32
+                        AlignInContainer: =AlignInContainer.Start
+                        RadiusTopLeft: =16
+                        RadiusTopRight: =16
+                        RadiusBottomLeft: =16
+                        RadiusBottomRight: =16
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                      Children:
+                        - icoEstHistFechar:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =Icon.Cancel
+                              Color: =nfTextoSec
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(0, 0, 0, 0)
+                              PressedFill: =RGBA(0, 0, 0, 0)
+                              HoverColor: =nfTexto
+                              PressedColor: =nfTexto
+                              X: =0
+                              Y: =0
+                              Width: =32
+                              Height: =32
+                              PaddingTop: =10
+                              PaddingRight: =10
+                              PaddingBottom: =10
+                              PaddingLeft: =10
+                              OnSelect: |-
+                                =If(!varGravando, UpdateContext({locFolha: "", locTeclado: false}))
+                              TabIndex: =0
+                              AccessibleLabel: ="Fechar"
+                              Tooltip: ="Fechar"
+                              FocusedBorderThickness: =2
+                              FocusedBorderColor: =nfCiano
+            - conCorpoEstHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =14
+                  PaddingTop: =0
+                  PaddingRight: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  RadiusTopLeft: =0
+                  RadiusTopRight: =0
+                  RadiusBottomLeft: =0
+                  RadiusBottomRight: =0
+                  LayoutOverflowY: =LayoutOverflow.Scroll
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                  - galDadosEstHist:
+                      Control: Gallery@2.15.0
+                      Variant: Vertical
+                      Properties:
+                        Items: |-
+                          =Table(
+                              {Rot: "Quantidade", Val: If(varMovSel.QtdEfeito > 0, "+", varMovSel.QtdEfeito < 0, "−", "") & Abs(varMovSel.QtdEfeito) & "  (saldo " & varMovSel.SaldoAnterior & " → " & varMovSel.SaldoPosterior & ")"},
+                              {Rot: "Quando", Val: Text(varMovSel.DataHoraMov, "dd/mm/yyyy hh:mm") & " · turno " & varMovSel.CodTurno},
+                              {Rot: "Quem lançou", Val: varMovSel.NomeUsuario},
+                              {Rot: "Local", Val: varMovSel.CodLocal & If(IsBlank(varMovSel.CodSala), "", " · sala " & varMovSel.CodSala) & If(IsBlank(varMovSel.CodLocalContraparte), "", If(varMovSel.Tipo = "TRANSF_SAIDA", " · pra ", " · de ") & varMovSel.CodLocalContraparte)},
+                              {Rot: "Observação", Val: Coalesce(PlainText(varMovSel.Observacao), "—")}
+                          )
+                        TemplatePadding: =0
+                        ShowScrollbar: =false
+                        BorderThickness: =0
+                        Fill: =RGBA(0, 0, 0, 0)
+                        TabIndex: =-1
+                        TemplateSize: =50
+                        AccessibleLabel: ="Dados do lançamento"
+                        Height: =5 * 50
+                        AlignInContainer: =AlignInContainer.Stretch
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                      Children:
+                        - lblDadoRotHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Rot
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =9.75
+                              Color: =nfTextoSec
+                              X: =0
+                              Y: =4
+                              Width: =Parent.TemplateWidth
+                              Height: =18
+                        - lblDadoValHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Val
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =12
+                              Color: =nfTexto
+                              X: =0
+                              Y: =22
+                              Width: =Parent.TemplateWidth
+                              Height: =24
+                  - conEfeitoHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Horizontal
+                        DropShadow: =DropShadow.None
+                        Fill: =nfAzulClaro
+                        BorderThickness: =0
+                        LayoutAlignItems: =LayoutAlignItems.Stretch
+                        PaddingTop: =8
+                        PaddingRight: =14
+                        PaddingBottom: =8
+                        PaddingLeft: =14
+                        RadiusTopLeft: =12
+                        RadiusTopRight: =12
+                        RadiusBottomLeft: =12
+                        RadiusBottomRight: =12
+                        Height: =If(nfCelular, 64, 44)
+                        Visible: =IsBlank(nfBloqueioEstorno)
+                        AlignInContainer: =AlignInContainer.Stretch
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                      Children:
+                        - lblEfeitoHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: |-
+                                =If((varMovSel.Tipo = "TRANSF_SAIDA" || varMovSel.Tipo = "TRANSF_ENTRADA"), "A transferência inteira vai ser desfeita: as duas pontas (" & varMovSel.CodLocal & " e " & varMovSel.CodLocalContraparte & ") voltam.", varMovSel.Tipo = "ENTRADA_PEDIDO", "O recebido sai do pedido e o item volta a contar como a caminho.", "O estorno lança o contrário (" & -varMovSel.QtdEfeito & ") no saldo de hoje do item.")
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =true
+                              Size: =10.5
+                              Color: =nfAzul
+                              FillPortions: =1
+                              AlignInContainer: =AlignInContainer.Stretch
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                  - conBloqHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Horizontal
+                        DropShadow: =DropShadow.None
+                        Fill: =nfAmbarFundo
+                        BorderThickness: =0
+                        LayoutAlignItems: =LayoutAlignItems.Stretch
+                        PaddingTop: =8
+                        PaddingRight: =14
+                        PaddingBottom: =8
+                        PaddingLeft: =14
+                        RadiusTopLeft: =12
+                        RadiusTopRight: =12
+                        RadiusBottomLeft: =12
+                        RadiusBottomRight: =12
+                        Height: =If(nfCelular, 64, 44)
+                        Visible: =!IsBlank(nfBloqueioEstorno)
+                        AlignInContainer: =AlignInContainer.Stretch
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                      Children:
+                        - lblBloqHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =nfBloqueioEstorno
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =true
+                              Size: =10.5
+                              Color: =nfAmbarTexto
+                              FillPortions: =1
+                              AlignInContainer: =AlignInContainer.Stretch
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                  - conCampoMotivoEstHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Vertical
+                        DropShadow: =DropShadow.None
+                        Fill: =RGBA(0, 0, 0, 0)
+                        BorderThickness: =0
+                        LayoutGap: =6
+                        Height: =20 + 6 + 48
+                        Visible: =IsBlank(nfBloqueioEstorno)
+                        AlignInContainer: =AlignInContainer.Stretch
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                      Children:
+                        - lblCampoMotivoEstHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Motivo do estorno"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =10.5
+                              FontWeight: =FontWeight.Semibold
+                              Color: =nfTexto
+                              Height: =20
+                              AlignInContainer: =AlignInContainer.Stretch
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                        - txtMotivoEstHist:
+                            Control: Classic/TextInput@2.3.2
+                            Properties:
+                              HintText: |-
+                                ="Ex.: lançado no item errado"
+                              Default: =""
+                              Font: =nfFonte
+                              Size: =12
+                              Color: =nfTexto
+                              Height: =48
+                              Fill: =nfCampo
+                              HoverFill: =nfCampoHover
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderColor: =nfAzul
+                              FocusedBorderThickness: =2
+                              PaddingLeft: =14
+                              PaddingRight: =14
+                              DisabledFill: =nfFundo
+                              DisabledColor: =nfTextoSec
+                              DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              OnSelect: |-
+                                =UpdateContext({locTeclado: true})
+                              AccessibleLabel: ="Motivo do estorno"
+                              AlignInContainer: =AlignInContainer.Stretch
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+            - conRodEstHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  Height: =Max(0, If(IsBlank(nfBloqueioEstorno), 50 + 10, 0) + (50) + 10 - 10)
+                  LayoutGap: =10
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  FillPortions: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                  - btnEstornarHist:
+                      Control: Classic/Button@2.2.0
+                      Properties:
+                        Text: =If(varGravando, "Gravando…", "Estornar")
+                        OnSelect: "=Set(varGravando, true); Set(varRevisao, varRevisao + 1);\n// relê tudo na lista antes de mexer (não usa o que está na tela)\nSet(varMovOrig, LookUp(lstMovimentacoes, ID = varMovSel.ID));\nSet(varEhTransf, varMovOrig.Tipo = \"TRANSF_SAIDA\" || varMovOrig.Tipo = \"TRANSF_ENTRADA\");\n// a outra metade da transferência: mesmo IdTransferencia, gravada perto da mesma hora\nIf(\n    varEhTransf,\n    ClearCollect(\n        colParTransf,\n        Filter(\n            lstMovimentacoes,\n            DataHoraMov >= DateAdd(varMovOrig.DataHoraMov, -1, TimeUnit.Hours) &&\n            DataHoraMov <= DateAdd(varMovOrig.DataHoraMov, 1, TimeUnit.Hours) &&\n            CodItem = varMovOrig.CodItem\n        )\n    ),\n    Clear(colParTransf)\n);\nSet(\n    varMovPar,\n    LookUp(\n        colParTransf,\n        IdTransferencia = varMovOrig.IdTransferencia && ID <> varMovOrig.ID &&\n        Tipo = If(varMovOrig.Tipo = \"TRANSF_SAIDA\", \"TRANSF_ENTRADA\", \"TRANSF_SAIDA\"\
+                          )\n    )\n);\nSet(varEstOrig, LookUp(lstEstoque, CodLocal = varMovOrig.CodLocal && CodItem = varMovOrig.CodItem));\nSet(varEstPar, If(varEhTransf, LookUp(lstEstoque, CodLocal = varMovPar.CodLocal && CodItem = varMovPar.CodItem)));\nSet(varLinhaEst, If(varMovOrig.Tipo = \"ENTRADA_PEDIDO\", LookUp(lstPedidos, ID = varMovOrig.IdLinhaPedido)));\n// estorno já gravado pra essa movimentação (mesmo se a marca de estornada não gravou): não estorna de novo\nSet(varJaTemEstorno, !IsEmpty(Filter(lstMovimentacoes, IdMovOrigem = varMovOrig.ID)));\nIf(\n    varMovOrig.Estornada || varMovOrig.Tipo = \"ESTORNO\",\n    Notify(\"Essa movimentação já foi estornada (ou é um estorno). Atualize a tela.\", NotificationType.Warning),\n    varJaTemEstorno,\n    Patch(lstMovimentacoes, varMovOrig, {Estornada: true});\n    Notify(\"Essa movimentação já tinha estorno gravado; agora ficou marcada como estornada. Atualize a tela.\", NotificationType.Warning),\n    varMovOrig.StatusGravacao =\
+                          \ \"FALHA_SALDO\",\n    Notify(\"Movimentação com falha de saldo não estorna. O administrador corrige com ajuste de contagem.\", NotificationType.Error),\n    varEhTransf && IsBlank(varMovPar),\n    Notify(\"Não achei a outra metade da transferência. Avise o administrador.\", NotificationType.Error),\n    varEhTransf && (varMovPar.Estornada || varMovPar.StatusGravacao = \"FALHA_SALDO\"),\n    Notify(\"A outra metade da transferência já foi estornada ou tem falha de saldo. Avise o administrador.\", NotificationType.Error),\n    IsBlank(varEstOrig) || (varEhTransf && IsBlank(varEstPar)),\n    Notify(\"Não achei o saldo do item no local. Avise o administrador.\", NotificationType.Error),\n    varEstOrig.Saldo - varMovOrig.QtdEfeito < 0 || (varEhTransf && varEstPar.Saldo - varMovPar.QtdEfeito < 0),\n    Notify(\"O estorno deixaria o saldo negativo (o material já saiu). Se a contagem física for outra, use Ajustar.\", NotificationType.Error),\n    varMovOrig.Tipo = \"\
+                          ENTRADA_PEDIDO\" && IsBlank(varLinhaEst),\n    Notify(\"Não achei a linha do pedido desse recebimento. Avise o administrador.\", NotificationType.Error),\n    // grava: estorno(s) -> marca a(s) original(is) -> saldo(s) -> linha do pedido\n    Set(\n            varEstorno1,\n            Patch(\n                lstMovimentacoes,\n                Defaults(lstMovimentacoes),\n                {\n                    Tipo: \"ESTORNO\",\n                    CodLocal: varMovOrig.CodLocal,\n                    CodItem: varMovOrig.CodItem,\n                    Quantidade: varMovOrig.Quantidade,\n                    QtdEfeito: -varMovOrig.QtdEfeito,\n                    SaldoAnterior: varEstOrig.Saldo,\n                    SaldoPosterior: varEstOrig.Saldo - varMovOrig.QtdEfeito,\n                    IdMovOrigem: varMovOrig.ID,\n                    IdLinhaPedido: varMovOrig.IdLinhaPedido,\n                    IdTransferencia: varMovOrig.IdTransferencia,\n                   \
+                          \ Observacao: Trim(txtMotivoEstHist.Text),\n                    DataHoraMov: Now(),\n                    CodTurno: With({mTurno: Hour(Now()) * 60 + Minute(Now())}, Coalesce(LookUp(Filter(colCad, Tipo = \"TURNO\" && Coalesce(Ativo, true) && IsMatch(Coalesce(HoraInicio, \"\"), \"^([01][0-9]|2[0-3]):[0-5][0-9]$\") && IsMatch(Coalesce(HoraFim, \"\"), \"^([01][0-9]|2[0-3]):[0-5][0-9]$\")) As tTurno, With({iTurno: Value(Left(tTurno.HoraInicio, 2)) * 60 + Value(Right(tTurno.HoraInicio, 2)), fTurno: Value(Left(tTurno.HoraFim, 2)) * 60 + Value(Right(tTurno.HoraFim, 2))}, If(iTurno < fTurno, mTurno >= iTurno && mTurno < fTurno, mTurno >= iTurno || mTurno < fTurno))).Title, If(Hour(Now()) >= 22 || Hour(Now()) < 6, \"22x06\", Hour(Now()) < 14, \"06x14\", \"14x22\"))),\n                    Matricula: Coalesce(varUsuario.Matricula, \"-\"), NomeUsuario: Coalesce(varUsuario.Nome, nfEmail), EmailUsuario: nfEmail, StatusGravacao: \"OK\", Estornada: false\n                }\n    \
+                          \        )\n        );\n    Set(varErroE1, !IsEmpty(Errors(lstMovimentacoes)));\n    If(\n        varEhTransf && !varErroE1,\n        Set(\n                varEstorno2,\n                Patch(\n                    lstMovimentacoes,\n                    Defaults(lstMovimentacoes),\n                    {\n                        Tipo: \"ESTORNO\",\n                        CodLocal: varMovPar.CodLocal,\n                        CodItem: varMovPar.CodItem,\n                        Quantidade: varMovPar.Quantidade,\n                        QtdEfeito: -varMovPar.QtdEfeito,\n                        SaldoAnterior: varEstPar.Saldo,\n                        SaldoPosterior: varEstPar.Saldo - varMovPar.QtdEfeito,\n                        IdMovOrigem: varMovPar.ID,\n                        IdLinhaPedido: varMovPar.IdLinhaPedido,\n                        IdTransferencia: varMovPar.IdTransferencia,\n                        Observacao: Trim(txtMotivoEstHist.Text),\n            \
+                          \            DataHoraMov: Now(),\n                        CodTurno: With({mTurno: Hour(Now()) * 60 + Minute(Now())}, Coalesce(LookUp(Filter(colCad, Tipo = \"TURNO\" && Coalesce(Ativo, true) && IsMatch(Coalesce(HoraInicio, \"\"), \"^([01][0-9]|2[0-3]):[0-5][0-9]$\") && IsMatch(Coalesce(HoraFim, \"\"), \"^([01][0-9]|2[0-3]):[0-5][0-9]$\")) As tTurno, With({iTurno: Value(Left(tTurno.HoraInicio, 2)) * 60 + Value(Right(tTurno.HoraInicio, 2)), fTurno: Value(Left(tTurno.HoraFim, 2)) * 60 + Value(Right(tTurno.HoraFim, 2))}, If(iTurno < fTurno, mTurno >= iTurno && mTurno < fTurno, mTurno >= iTurno || mTurno < fTurno))).Title, If(Hour(Now()) >= 22 || Hour(Now()) < 6, \"22x06\", Hour(Now()) < 14, \"06x14\", \"14x22\"))),\n                        Matricula: Coalesce(varUsuario.Matricula, \"-\"), NomeUsuario: Coalesce(varUsuario.Nome, nfEmail), EmailUsuario: nfEmail, StatusGravacao: \"OK\", Estornada: false\n                    }\n                )\n            );\n        Set(varErroE2,\
+                          \ !IsEmpty(Errors(lstMovimentacoes))),\n        Set(varErroE2, false)\n    );\n    If(\n        varErroE1 || varErroE2,\n        Notify(\"O estorno não foi gravado inteiro. Confira no histórico e avise o administrador.\", NotificationType.Error),\n        Patch(lstMovimentacoes, varMovOrig, {Estornada: true});\n        Set(varErroMarca, !IsEmpty(Errors(lstMovimentacoes)));\n        If(\n            varEhTransf,\n            Patch(lstMovimentacoes, LookUp(lstMovimentacoes, ID = varMovPar.ID), {Estornada: true});\n            Set(varErroMarca, varErroMarca || !IsEmpty(Errors(lstMovimentacoes)))\n        );\n        Patch(lstEstoque, varEstOrig, {Saldo: varEstOrig.Saldo - varMovOrig.QtdEfeito, DataUltimaMov: Today()});\n        Set(varErroS1, !IsEmpty(Errors(lstEstoque)));\n        If(varErroS1, Patch(lstMovimentacoes, varEstorno1, {StatusGravacao: \"FALHA_SALDO\"}));\n        If(\n            varEhTransf,\n            Patch(lstEstoque, varEstPar, {Saldo: varEstPar.Saldo\
+                          \ - varMovPar.QtdEfeito, DataUltimaMov: Today()});\n            Set(varErroS2, !IsEmpty(Errors(lstEstoque)));\n            If(varErroS2, Patch(lstMovimentacoes, varEstorno2, {StatusGravacao: \"FALHA_SALDO\"})),\n            Set(varErroS2, false)\n        );\n        // estorno de recebimento: desconta o recebido e recalcula o status da linha\n        If(\n            varMovOrig.Tipo = \"ENTRADA_PEDIDO\",\n            Set(varNovoRecEst, Max(0, varLinhaEst.QtdRecebida - varMovOrig.Quantidade));\n            Patch(\n                lstPedidos,\n                varLinhaEst,\n                {\n                    QtdRecebida: varNovoRecEst,\n                    Status: If(\n                        varNovoRecEst >= varLinhaEst.QtdSolicitada, \"ENTREGUE\",\n                        varNovoRecEst > 0, \"PARCIAL\",\n                        IsBlank(varLinhaEst.NumeroPedido), \"NECESSIDADE\",\n                        \"ABERTO\"\n                    ),\n                   \
+                          \ DataEntrega: If(varNovoRecEst >= varLinhaEst.QtdSolicitada, varLinhaEst.DataEntrega, Blank()),\n                    DataStatus: Now()\n                }\n            );\n            Set(varErroPed, !IsEmpty(Errors(lstPedidos))),\n            Set(varErroPed, false)\n        );\n        If(\n            varErroS1 || varErroS2,\n            Notify(\"Estorno gravado, mas o saldo NÃO atualizou. Avise o administrador.\", NotificationType.Error),\n            varErroMarca || varErroPed,\n            Notify(\"Estorno feito, mas não marcou tudo (original ou pedido). Avise o administrador.\", NotificationType.Error),\n            Notify(\"Estorno registrado. Saldo em \" & varMovOrig.CodLocal & \" agora: \" & (varEstOrig.Saldo - varMovOrig.QtdEfeito), NotificationType.Success)\n        );\n        UpdateContext({locFolha: \"\", locTeclado: false});\n        Set(varMovSel, Blank());\n        Set(varCarregandoHist, true);\n        ClearCollect(\n            colHist,\n    \
+                          \        Sort(\n                Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)),\n                DataHoraMov,\n                SortOrder.Descending\n            )\n        );\n        Set(varCarregandoHist, false);\n        Set(varCarregando, true);\n        Concurrent(\n            ClearCollect(colEstoqueLocal, Filter(lstEstoque, CodLocal = varLocal)),\n            ClearCollect(colPedLocal, Filter(lstPedidos, CodLocal = varLocal && (Status = \"NECESSIDADE\" || Status = \"ABERTO\" || Status = \"PARCIAL\")))\n        );\n        Set(varCarregando, false)\n    )\n);\nSet(varGravando, false)"
+                        Font: =nfFonte
+                        Size: =12
+                        FontWeight: =FontWeight.Semibold
+                        Height: =50
+                        BorderThickness: =0
+                        BorderColor: =RGBA(0, 0, 0, 0)
+                        HoverBorderColor: =RGBA(0, 0, 0, 0)
+                        PressedBorderColor: =RGBA(0, 0, 0, 0)
+                        FocusedBorderThickness: =2
+                        FocusedBorderColor: =nfCiano
+                        DisabledFill: =nfDesab
+                        DisabledColor: =nfTextoTer
+                        DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                        AutoDisableOnSelect: =true
+                        HoverColor: =Color.White
+                        PressedColor: =Color.White
+                        PaddingTop: =0
+                        PaddingRight: =16
+                        PaddingBottom: =0
+                        PaddingLeft: =16
+                        RadiusTopLeft: =14
+                        RadiusTopRight: =14
+                        RadiusBottomLeft: =14
+                        RadiusBottomRight: =14
+                        Fill: =nfVermelho
+                        Color: =Color.White
+                        HoverFill: =ColorFade(nfVermelho, -12%)
+                        PressedFill: =ColorFade(nfVermelho, -24%)
+                        DisplayMode: =If(!IsBlank(Trim(txtMotivoEstHist.Text)) && !varGravando, DisplayMode.Edit, DisplayMode.Disabled)
+                        AlignInContainer: =AlignInContainer.Stretch
+                        Visible: =IsBlank(nfBloqueioEstorno)
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                  - btnFecharEstHist:
+                      Control: Classic/Button@2.2.0
+                      Properties:
+                        Text: ="Fechar"
+                        OnSelect: |-
+                          =UpdateContext({locFolha: "", locTeclado: false})
+                        Font: =nfFonte
+                        Size: =12
+                        FontWeight: =FontWeight.Semibold
+                        Height: =50
+                        BorderThickness: =0
+                        BorderColor: =RGBA(0, 0, 0, 0)
+                        HoverBorderColor: =RGBA(0, 0, 0, 0)
+                        PressedBorderColor: =RGBA(0, 0, 0, 0)
+                        FocusedBorderThickness: =2
+                        FocusedBorderColor: =nfCiano
+                        DisabledFill: =nfDesab
+                        DisabledColor: =nfTextoTer
+                        DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                        AutoDisableOnSelect: =true
+                        HoverColor: =nfTexto
+                        PressedColor: =nfTexto
+                        PaddingTop: =0
+                        PaddingRight: =16
+                        PaddingBottom: =0
+                        PaddingLeft: =16
+                        RadiusTopLeft: =14
+                        RadiusTopRight: =14
+                        RadiusBottomLeft: =14
+                        RadiusBottomRight: =14
+                        Fill: =nfCampo
+                        Color: =nfTexto
+                        HoverFill: =nfCampoHover
+                        PressedFill: =nfCampoForte
+                        AlignInContainer: =AlignInContainer.Stretch
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+      - conFolhaLocalHist:
+          Control: GroupContainer@1.5.0
+          Variant: AutoLayout
+          Properties:
+            LayoutDirection: =LayoutDirection.Vertical
+            DropShadow: =DropShadow.None
+            Fill: =nfSuperficie
+            BorderThickness: =0
+            X: =If(nfCelular, 0, (Parent.Width - Self.Width) / 2)
+            Y: =If(nfCelular, Parent.Height - Self.Height, (Parent.Height - Self.Height) / 2)
+            Width: =If(nfCelular, Parent.Width, Min(460, Parent.Width - 48))
+            Height: =Min(If(nfCelular, 10 + 5 + 16, 22) + 50 + 16 + (2 * (0) - 16 + (CountRows(nfLocais) * 60) + 16) + 16 + (Max(0, 0 - 10)) + If(nfCelular, 24, 22), Parent.Height - If(nfCelular, 36, 48))
+            Visible: =locLocal
+            LayoutGap: =16
+            PaddingTop: =If(nfCelular, 10, 22)
+            PaddingBottom: =If(nfCelular, 24, 22)
+            PaddingLeft: =If(nfCelular, 20, 24)
+            PaddingRight: =If(nfCelular, 20, 24)
+            RadiusTopLeft: =24
+            RadiusTopRight: =24
+            RadiusBottomLeft: =If(nfCelular, 0, 24)
+            RadiusBottomRight: =If(nfCelular, 0, 24)
+          Children:
+            - conAlcaLocalHist:
+                Control: GroupContainer@1.5.0
+                Variant: ManualLayout
+                Properties:
+                  DropShadow: =DropShadow.None
+                  Fill: =nfAlca
+                  BorderThickness: =0
+                  Width: =36
+                  Height: =5
+                  RadiusTopLeft: =3
+                  RadiusTopRight: =3
+                  RadiusBottomLeft: =3
+                  RadiusBottomRight: =3
+                  Visible: =nfCelular
+                  AlignInContainer: =AlignInContainer.Center
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  FillPortions: =0
+            - conCabLocalHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Horizontal
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  Height: =50
+                  LayoutGap: =12
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  FillPortions: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                  - conTitLocalHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: AutoLayout
+                      Properties:
+                        LayoutDirection: =LayoutDirection.Vertical
+                        DropShadow: =DropShadow.None
+                        Fill: =RGBA(0, 0, 0, 0)
+                        BorderThickness: =0
+                        FillPortions: =1
+                        LayoutGap: =2
+                        AlignInContainer: =AlignInContainer.Stretch
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                      Children:
+                        - lblTitLocalHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Trocar local"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =15
+                              FontWeight: =FontWeight.Bold
+                              Color: =nfTexto
+                              Height: =28
+                              AlignInContainer: =AlignInContainer.Stretch
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                        - lblSubLocalHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="O estoque e os pedidos mudam junto"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =10.5
+                              Color: =nfTextoSec
+                              Height: =20
+                              AlignInContainer: =AlignInContainer.Stretch
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                  - conFechaLocalHist:
+                      Control: GroupContainer@1.5.0
+                      Variant: ManualLayout
+                      Properties:
+                        DropShadow: =DropShadow.None
+                        Fill: =nfCampo
+                        BorderThickness: =0
+                        Width: =32
+                        Height: =32
+                        AlignInContainer: =AlignInContainer.Start
+                        RadiusTopLeft: =16
+                        RadiusTopRight: =16
+                        RadiusBottomLeft: =16
+                        RadiusBottomRight: =16
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                        FillPortions: =0
+                      Children:
+                        - icoLocalHistFechar:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =Icon.Cancel
+                              Color: =nfTextoSec
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(0, 0, 0, 0)
+                              PressedFill: =RGBA(0, 0, 0, 0)
+                              HoverColor: =nfTexto
+                              PressedColor: =nfTexto
+                              X: =0
+                              Y: =0
+                              Width: =32
+                              Height: =32
+                              PaddingTop: =10
+                              PaddingRight: =10
+                              PaddingBottom: =10
+                              PaddingLeft: =10
+                              OnSelect: |-
+                                =If(!varGravando, UpdateContext({locLocal: false}))
+                              TabIndex: =0
+                              AccessibleLabel: ="Fechar"
+                              Tooltip: ="Fechar"
+                              FocusedBorderThickness: =2
+                              FocusedBorderColor: =nfCiano
+            - conCorpoLocalHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =16
+                  PaddingTop: =0
+                  PaddingRight: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  RadiusTopLeft: =0
+                  RadiusTopRight: =0
+                  RadiusBottomLeft: =0
+                  RadiusBottomRight: =0
+                  LayoutOverflowY: =LayoutOverflow.Scroll
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                  - galLocaisHist:
+                      Control: Gallery@2.15.0
+                      Variant: Vertical
+                      Properties:
+                        Items: =nfLocais
+                        TemplatePadding: =0
+                        ShowScrollbar: =false
+                        BorderThickness: =0
+                        Fill: =RGBA(0, 0, 0, 0)
+                        TabIndex: =0
+                        TemplateSize: =60
+                        AccessibleLabel: ="Locais"
+                        Height: =CountRows(nfLocais) * 60
+                        AlignInContainer: =AlignInContainer.Stretch
+                        FillPortions: =0
+                        LayoutMinWidth: =0
+                        LayoutMinHeight: =0
+                      Children:
+                        - recLocalLinhaHist:
+                            Control: Rectangle@2.3.0
+                            Properties:
+                              Fill: =nfLinha
+                              BorderThickness: =0
+                              TabIndex: =-1
+                              X: =0
+                              Y: =0
+                              Width: =Parent.TemplateWidth
+                              Height: =1
+                        - lblLocalCodHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Title
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =12
+                              FontWeight: =FontWeight.Semibold
+                              Color: =If(ThisItem.Title = varLocal, nfAzul, nfTexto)
+                              X: =4
+                              Y: =8
+                              Width: =Parent.TemplateWidth - 48
+                              Height: =22
+                        - lblLocalNomeHist:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.'Nome (field_2)'
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =10.5
+                              Color: =nfTextoSec
+                              X: =4
+                              Y: =30
+                              Width: =Parent.TemplateWidth - 48
+                              Height: =20
+                        - icoLocalOkHist:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =Icon.Check
+                              Color: =nfAzul
+                              Width: =22
+                              Height: =22
+                              TabIndex: =-1
+                              X: =Parent.TemplateWidth - 32
+                              Y: =17
+                              Visible: =ThisItem.Title = varLocal
+                        - btnLocalHist:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =0
+                              Y: =0
+                              Width: =Parent.TemplateWidth
+                              Height: =Parent.TemplateHeight
+                              OnSelect: |-
+                                =If(
+                                    ThisItem.Title <> varLocal,
+                                    Set(varLocal, ThisItem.Title);
+                                    Set(varItemSel, "");
+                                    Set(varEstDetalhe, false);
+                                    Set(varPedidoSel, "");
+                                    Set(varPedDetalhe, false);
+                                    Set(varModoEscolha, "");
+                                    Set(varFiltroPedItem, "");
+                                    Set(varCarregando, true);
+                                    Concurrent(
+                                        ClearCollect(colEstoqueLocal, Filter(lstEstoque, CodLocal = varLocal)),
+                                        ClearCollect(colPedLocal, Filter(lstPedidos, CodLocal = varLocal && (Status = "NECESSIDADE" || Status = "ABERTO" || Status = "PARCIAL")))
+                                    );
+                                    Set(varCarregando, false);
+                                    Set(varCarregandoHist, true);
+                                    ClearCollect(
+                                        colHist,
+                                        Sort(
+                                            Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)),
+                                            DataHoraMov,
+                                            SortOrder.Descending
+                                        )
+                                    );
+                                    Set(varCarregandoHist, false)
+                                );
+                                UpdateContext({locLocal: false})
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 22, 61, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =2
+                              FocusedBorderColor: =nfCiano
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =0
+                              RadiusTopRight: =0
+                              RadiusBottomLeft: =0
+                              RadiusBottomRight: =0
+                              Tooltip: ="Usar " & ThisItem.Title
+            - conRodLocalHist:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  Height: =Max(0, 0 - 10)
+                  LayoutGap: =10
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  FillPortions: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+      - tmrSyncHist:
+          Control: Timer
+          Properties:
+            Duration: =15000
+            Repeat: =true
+            AutoStart: =true
+            AutoPause: =true
+            OnTimerEnd: |-
+              =// sincronização: relê acesso, cadastros e dados do local (e da tela) sem atrapalhar quem está lançando
+              If(
+                  !IsBlank(varPerfil) && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && !((locFolha = "EST") || (locLocal)) &&
+                  (!varSincronizando || DateDiff(varSyncInicio, Now(), TimeUnit.Seconds) > 120),
+                  Set(varSincronizando, true);
+                  Set(varSyncInicio, Now());
+                  With(
+                      {wRev: varRevisao, wLocal: varLocal, wItem: varItemSel, wPed: varPedidoSel, wDias: varHistDias},
+                      Set(varSyncOk, true);
+                      IfError(Refresh(lstAcessos), Set(varSyncOk, false));
+                      IfError(Refresh(lstCadastros), Set(varSyncOk, false));
+                      IfError(Refresh(lstItens), Set(varSyncOk, false));
+                      IfError(Refresh(lstEstoque), Set(varSyncOk, false));
+                      IfError(Refresh(lstPedidos), Set(varSyncOk, false));
+                      IfError(Refresh(lstMovimentacoes), Set(varSyncOk, false));
+                      IfError(ClearCollect(colSyncAcessos, Filter(lstAcessos, Email = nfEmail, Modulo = "ESTOQUE")), Set(varSyncOk, false));
+                      IfError(ClearCollect(colSyncCad, lstCadastros), Set(varSyncOk, false));
+                      IfError(ClearCollect(colSyncItens, lstItens), Set(varSyncOk, false));
+                      IfError(ClearCollect(colSyncEstoqueLocal, Filter(lstEstoque, CodLocal = varLocal)), Set(varSyncOk, false));
+                      IfError(ClearCollect(colSyncPedLocal, Filter(lstPedidos, CodLocal = varLocal && (Status = "NECESSIDADE" || Status = "ABERTO" || Status = "PARCIAL"))), Set(varSyncOk, false));
+                      IfError(ClearCollect(colSyncHist, Sort( Filter(lstMovimentacoes, CodLocal = varLocal && DataHoraMov >= DateAdd(Today(), -varHistDias, TimeUnit.Days)), DataHoraMov, SortOrder.Descending )), Set(varSyncOk, false));
+                      // só aplica se nada mudou enquanto lia (gravação, troca de local/item/pedido/período, janela aberta)
+                      If(
+                          varSyncOk && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && !((locFolha = "EST") || (locLocal)) && varRevisao = wRev && varLocal = wLocal &&
+                          varItemSel = wItem && varPedidoSel = wPed && varHistDias = wDias,
+                          If(
+                              Concat(Filter(colSyncAcessos, Coalesce(Ativo, true)), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colAcessos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                              Set(varPerfilAntes, varPerfil);
+                              Set(varPodeAntes, nfPodeLancar);
+                              ClearCollect(colAcessos, Filter(colSyncAcessos, Coalesce(Ativo, true)));
+                              UpdateIf(colAcessos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))});
+                              Set(varPerfil, If(!IsBlank(LookUp(colAcessos, Perfil = "ADMIN")), "ADMIN", !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR")), "LANCADOR", "CONSULTA"));
+                              If(
+                                  varPerfil <> varPerfilAntes,
+                                  Notify("Seu acesso foi atualizado: agora seu perfil é " & nfNomePerfil & ".", NotificationType.Information, 4000),
+                                  nfPodeLancar <> varPodeAntes,
+                                  Notify(If(nfPodeLancar, "Seu acesso foi atualizado: agora você pode lançar em " & varLocal & ".", "Seu acesso foi atualizado: em " & varLocal & " agora é só consulta."), NotificationType.Information, 4000)
+                              )
+                          );
+                          If(Concat(colSyncCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colCad, colSyncCad);
+                              Set(varLeadPadrao, IfError(Coalesce(Value(LookUp(colCad, Tipo = "PARAMETRO" && Title = "LEAD_TIME_PADRAO").Valor), 45), 45));
+                              Set(varDiasEntrega, IfError(Coalesce(Value(LookUp(colCad, Tipo = "PARAMETRO" && Title = "DIAS_ENTREGA_PROXIMA").Valor), 7), 7));
+                              Set(varDiasNecessidade, IfError(Coalesce(Value(LookUp(colCad, Tipo = "PARAMETRO" && Title = "DIAS_NECESSIDADE_SEM_PEDIDO").Valor), 5), 5));
+                              Set(varHorasEstorno, IfError(Coalesce(Value(LookUp(colCad, Tipo = "PARAMETRO" && Title = "HORAS_ESTORNO_PROPRIO").Valor), 24), 24)));
+                          If(Concat(colSyncItens, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colItens, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colItens, colSyncItens));
+                          If(Concat(colSyncEstoqueLocal, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colEstoqueLocal, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colEstoqueLocal, colSyncEstoqueLocal));
+                          If(Concat(colSyncPedLocal, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colPedLocal, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colPedLocal, colSyncPedLocal));
+                          If(Concat(colSyncHist, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colHist, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colHist, colSyncHist));
+                          Set(varUltimaSync, Now())
+                      )
+                  );
+                  Set(varSincronizando, false)
+              )
+            Visible: =false
+            X: =0
+            Y: =0
+            Width: =1
+            Height: =1

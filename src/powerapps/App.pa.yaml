@@ -1,0 +1,212 @@
+App:
+  Properties:
+    Formulas: |-
+      =// ===== Estoque de Ferramentas · fórmulas nomeadas (v3) =====
+      // --- Paleta da empresa ---
+      nfAzul = ColorValue("#113CEA");
+      nfAzulEscuro = ColorValue("#0A2BB5");
+      nfAzulClaro = ColorValue("#EAF0FF");
+      nfAzulClaroHover = ColorValue("#DEE7FF");
+      nfAzulClaroForte = ColorValue("#CFDCFF");
+      nfMarinho = ColorValue("#000064");
+      nfCiano = ColorValue("#0FD3E8");
+      // --- Neutros ---
+      nfFundo = ColorValue("#F2F4F8");
+      nfSuperficie = ColorValue("#FFFFFF");
+      nfTexto = ColorValue("#11163D");
+      nfTextoSec = ColorValue("#5F6680");
+      nfTextoTer = ColorValue("#8A90A6");
+      nfLinha = ColorValue("#E6E9F0");
+      nfCampo = ColorValue("#EEF1F6");
+      nfCampoHover = ColorValue("#E5E9F0");
+      nfCampoForte = ColorValue("#DADFE8");
+      nfSegmento = ColorValue("#E6E9F0");
+      nfDesab = ColorValue("#E9ECF3");
+      nfAlca = ColorValue("#D5D9E3");
+      nfVeu = RGBA(11, 15, 58, 0.42);
+      // --- Situação (sempre junto com texto, nunca só a cor) ---
+      nfVermelho = ColorValue("#C4291C");
+      nfVermelhoTexto = ColorValue("#A3241A");
+      nfVermelhoFundo = ColorValue("#FDECEA");
+      nfAmbar = ColorValue("#D98A00");
+      nfAmbarTexto = ColorValue("#9A5B00");
+      nfAmbarFundo = ColorValue("#FFF4E0");
+      nfVerde = ColorValue("#1A7A43");
+      nfVerdeFundo = ColorValue("#E7F5EC");
+      // --- Fonte e tamanhos de tela ---
+      nfFonte = Font.'Segoe UI';
+      nfCelular = App.Width < 600;
+      nfDuasColunas = App.Width >= 900;
+      nfMenuLargo = App.Width >= 1100;
+      nfMargem = If(App.Width < 400, 16, App.Width < 600, 20, App.Width < 1100, 24, 36);
+      nfLargLista = If(App.Width >= 1300, 440, 380);
+      // largura útil do conteúdo (sem menu e margens) e do painel de detalhe de Estoque/Pedidos (sem a lista e o padding)
+      nfLargConteudo = App.Width - If(nfCelular, 0, If(nfMenuLargo, 240, 84) + 1) - 2 * nfMargem;
+      nfLargDetalhe = If(nfDuasColunas, nfLargConteudo - nfLargLista - 16 - 48, nfLargConteudo);
+      // --- Usuário e permissões ---
+      nfEmail = Lower(User().Email);
+      nfAdmin = varPerfil = "ADMIN";
+      // lançador só lança nos locais em q tem linha LANCADOR (ou "*"); admin lança em todos
+      nfPodeLancar = varPerfil = "ADMIN" || !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && (CodLocal = "*" || CodLocal = varLocal)));
+      nfNomePerfil = Switch(varPerfil, "ADMIN", "Administrador", "LANCADOR", "Lançador", "Consulta");
+      nfPrimeiroNome = Proper(First(Split(Trim(Coalesce(varUsuario.Nome, "")), " ")).Value);
+      // primeiro e último nome (o nome inteiro não cabe no rodapé do menu)
+      nfNomeCurto = With({p: Split(Trim(Coalesce(varUsuario.Nome, "")), " ")}, If(CountRows(p) > 1, First(p).Value & " " & Last(p).Value, Coalesce(varUsuario.Nome, nfEmail)));
+      nfIniciais = With({p: Split(Trim(Coalesce(varUsuario.Nome, nfEmail)), " ")}, Upper(Left(First(p).Value, 1) & If(CountRows(p) > 1, Left(Last(p).Value, 1), "")));
+      // --- Menu (cada tela nova entra aqui; SoAdmin só aparece pro ADMIN) ---
+      nfMenu = Filter(
+          Table(
+              {Texto: "Início", Icone: Icon.Home, Tela: scrInicio, SoAdmin: false, Aviso: 0},
+              {Texto: "Estoque", Icone: Icon.DetailList, Tela: scrEstoque, SoAdmin: false, Aviso: 0},
+              {Texto: "Pedidos", Icone: Icon.ShoppingCart, Tela: scrPedidos, SoAdmin: false, Aviso: nfQtdAtrasados},
+              {Texto: "Histórico", Icone: Icon.History, Tela: scrHistorico, SoAdmin: false, Aviso: 0},
+              {Texto: "Cadastros", Icone: Icon.Settings, Tela: scrCadastros, SoAdmin: true, Aviso: 0}
+          ),
+          !SoAdmin || varPerfil = "ADMIN"
+      );
+      // --- Cadastros gerais (carregados em colCad) ---
+      nfLocais = Sort(Filter(colCad, Tipo = "LOCAL" && Coalesce(Ativo, true)), Ordem);
+      nfSalas = Sort(Filter(colCad, Tipo = "SALA" && Coalesce(Ativo, true)), Ordem);
+      nfCategorias = Sort(Filter(colCad, Tipo = "CATEGORIA" && Coalesce(Ativo, true)), Ordem);
+      // salas atendidas pelo local escolhido (SalasAtendidas = "S02;S03;S04")
+      nfSalasLocal = Filter(
+          nfSalas,
+          (";" & Title & ";") in (";" & Substitute(LookUp(nfLocais, Title = varLocal).SalasAtendidas, " ", "") & ";")
+      );
+      // --- Situação de cada item no local (regra 6.1 do desenho) ---
+      nfSituacao = AddColumns(
+          AddColumns(
+              Filter(colEstoqueLocal, Coalesce(Ativo, true)) As e,
+              NomeItem, Coalesce(LookUp(colItens, Title = e.CodItem).'Nome (field_1)', e.CodItem),
+              Categoria, LookUp(colItens, Title = e.CodItem).CodCategoria,
+              Unidade, Coalesce(LookUp(colItens, Title = e.CodItem).UnidadeMedida, "UN"),
+              Pendente, Coalesce(Sum(Filter(colPedLocal, CodItem = e.CodItem && (Status = "NECESSIDADE" || Status = "ABERTO" || Status = "PARCIAL")), QtdSolicitada - QtdRecebida), 0),
+              ProxPrev, First(Sort(Filter(colPedLocal, CodItem = e.CodItem && (Status = "ABERTO" || Status = "PARCIAL") && !IsBlank(DataPrevista)), DataPrevista)).DataPrevista
+          ),
+          Projetado, Saldo + Pendente,
+          Situacao, If(EstoqueMinimo <= 0 || Saldo >= EstoqueMinimo, "OK", Saldo + Pendente >= EstoqueMinimo, "AGUARDANDO", "PEDIR"),
+          Prioridade, If(EstoqueMinimo <= 0 || Saldo >= EstoqueMinimo, 3, Saldo + Pendente >= EstoqueMinimo, 2, 1),
+          Sugerido, Max(1, EstoqueMinimo - Saldo - Pendente)
+      );
+      nfCriticos = Sort(Filter(nfSituacao, Situacao <> "OK"), Text(Prioridade) & NomeItem);
+      nfQtdPedir = CountRows(Filter(nfSituacao, Situacao = "PEDIR"));
+      nfQtdCaminho = CountRows(Filter(nfSituacao, Situacao = "AGUARDANDO"));
+      nfQtdEmDia = CountRows(Filter(nfSituacao, Situacao = "OK"));
+      // --- Pedidos do local agrupados (linhas em aberto em colPedLocal) ---
+      // CodPedido no SharePoint é field_1: o GroupBy perde o nome de exibição da coluna agrupada,
+      // então agrupa por uma cópia (CodGrupo) e devolve o CodPedido como coluna normal
+      nfPedidosAbertos = AddColumns(
+          AddColumns(
+              GroupBy(AddColumns(colPedLocal, CodGrupo, CodPedido), CodGrupo, Linhas) As g,
+              CodPedido, g.CodGrupo,
+              NumSap, First(g.Linhas).NumeroPedido,
+              Resumo, Concat(g.Linhas As li, Coalesce(LookUp(colItens, Title = li.CodItem).'Nome (field_1)', li.CodItem) & " × " & li.QtdSolicitada, ", "),
+              QtdLinhas, CountRows(g.Linhas),
+              Solicitado, Sum(g.Linhas, QtdSolicitada),
+              Recebido, Sum(g.Linhas, QtdRecebida),
+              SemSap, !IsEmpty(Filter(g.Linhas, Status = "NECESSIDADE")),
+              Recebivel, !IsEmpty(Filter(g.Linhas, (Status = "ABERTO" || Status = "PARCIAL"))),
+              ProxData, First(Sort(Filter(g.Linhas, (Status = "ABERTO" || Status = "PARCIAL") && !IsBlank(DataPrevista)), DataPrevista)).DataPrevista,
+              DataNec, First(Sort(g.Linhas, DataNecessidade)).DataNecessidade,
+              Solicitante, First(Sort(g.Linhas, DataNecessidade)).NomeSolicitante
+          ),
+          Grupo, If(!IsBlank(ProxData) && ProxData < Today(), "ATRASADO", SemSap, "SEM_SAP", "CAMINHO"),
+          DiasAtraso, If(!IsBlank(ProxData) && ProxData < Today(), DateDiff(ProxData, Today(), TimeUnit.Days), 0),
+          DiasParado, DateDiff(DataNec, Now(), TimeUnit.Days)
+      );
+      nfQtdAtrasados = CountRows(Filter(nfPedidosAbertos, Grupo = "ATRASADO"));
+      nfQtdChegando = CountRows(Filter(nfPedidosAbertos, Grupo = "CAMINHO" && !IsBlank(ProxData) && ProxData <= DateAdd(Today(), varDiasEntrega, TimeUnit.Days)));
+      nfQtdSemSap = CountRows(Filter(nfPedidosAbertos, Grupo = "SEM_SAP"));
+      nfQtdSemSapParado = CountRows(Filter(nfPedidosAbertos, Grupo = "SEM_SAP" && DiasParado > varDiasNecessidade));
+      nfQtdReceber = CountRows(Filter(nfPedidosAbertos, Recebivel));
+      nfEntregas = Sort(Filter(nfPedidosAbertos, Recebivel), Coalesce(ProxData, Date(2100, 1, 1)));
+      // concluídos: pedidos sem nenhuma linha em aberto, fechados nos últimos 90 dias (colPedFechados)
+      nfPedidosFechados = Sort(
+          AddColumns(
+              GroupBy(AddColumns(Filter(colPedFechados, !(CodPedido in colPedLocal.CodPedido)), CodGrupo, CodPedido), CodGrupo, Linhas) As g,
+              CodPedido, g.CodGrupo,
+              NumSap, First(g.Linhas).NumeroPedido,
+              Resumo, Concat(g.Linhas As li, Coalesce(LookUp(colItens, Title = li.CodItem).'Nome (field_1)', li.CodItem) & " × " & li.QtdSolicitada, ", "),
+              Solicitado, Sum(g.Linhas, QtdSolicitada),
+              Recebido, Sum(g.Linhas, QtdRecebida),
+              Fechado, First(Sort(g.Linhas, DataStatus, SortOrder.Descending)).DataStatus,
+              Cancelado, CountRows(Filter(g.Linhas, Status = "CANCELADO")) = CountRows(g.Linhas),
+              Encerrado, !IsEmpty(Filter(g.Linhas, Status = "ENCERRADO"))
+          ),
+          Fechado,
+          SortOrder.Descending
+      );
+      // --- Pedido aberto no detalhe (colPedidoLinhas = todas as linhas do CodPedido) ---
+      // status do pedido calculado das linhas (regra 6.3 do desenho)
+      nfStatusPedido = If(
+          IsEmpty(colPedidoLinhas), "",
+          CountRows(Filter(colPedidoLinhas, Status = "CANCELADO")) = CountRows(colPedidoLinhas), "CANCELADO",
+          IsEmpty(Filter(colPedidoLinhas, (Status = "NECESSIDADE" || Status = "ABERTO" || Status = "PARCIAL"))), "ENTREGUE",
+          !IsEmpty(Filter(colPedidoLinhas, QtdRecebida > 0)), "PARCIAL",
+          !IsEmpty(Filter(colPedidoLinhas, Status = "ABERTO")), "ABERTO",
+          "NECESSIDADE"
+      );
+      nfPedidoAtrasado = !IsEmpty(Filter(colPedidoLinhas, (Status = "ABERTO" || Status = "PARCIAL") && !IsBlank(DataPrevista) && DataPrevista < Today()));
+      nfPedidoTemSap = !IsBlank(First(colPedidoLinhas).NumeroPedido);
+      // pode mexer no pedido inteiro (nº SAP, receber, cancelar): admin, ou lançador com acesso a todos os locais das linhas
+      nfPodePedido = nfAdmin || (
+          !IsEmpty(colPedidoLinhas) &&
+          IsEmpty(Filter(colPedidoLinhas As l, IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && (CodLocal = "*" || CodLocal = l.CodLocal)))))
+      );
+      // pode mexer na linha escolhida (receber, previsão, encerrar, cancelar linha)
+      nfPodeLinha = !IsBlank(varLinhaSel) && (nfAdmin || !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && (CodLocal = "*" || CodLocal = varLinhaSel.CodLocal))));
+      // --- Estorno (regras 6.2): texto do bloqueio; vazio = pode estornar ---
+      nfBloqueioEstorno = If(
+          IsBlank(varMovSel), "",
+          varMovSel.Tipo = "ESTORNO", "Estorno não pode ser estornado.",
+          varMovSel.Estornada, "Esta movimentação já foi estornada.",
+          varMovSel.StatusGravacao = "FALHA_SALDO", "Movimentação com falha de saldo: não estorna. O administrador corrige o saldo com ajuste de contagem.",
+          nfAdmin, "",
+          IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && (CodLocal = "*" || CodLocal = varMovSel.CodLocal))), "Seu perfil não permite estornar neste local.",
+          Lower(varMovSel.EmailUsuario) <> nfEmail, "Lançador só estorna os próprios lançamentos. Peça ao administrador.",
+          DateDiff(varMovSel.DataHoraMov, Now(), TimeUnit.Hours) > varHorasEstorno, "Passou o prazo de " & varHorasEstorno & " h para estornar. Peça ao administrador.",
+          ""
+      );
+      // --- Movimentações ---
+      nfTiposMov = Table(
+          {Id: "SAIDA_USO", Titulo: "Retirar", Botao: "Confirmar retirada", Feito: "Retirada registrada"},
+          {Id: "DEVOLUCAO", Titulo: "Devolver", Botao: "Confirmar devolução", Feito: "Devolução registrada"},
+          {Id: "TRANSF", Titulo: "Transferir", Botao: "Confirmar transferência", Feito: "Transferência registrada"},
+          {Id: "AJUSTE", Titulo: "Ajustar contagem", Botao: "Confirmar ajuste", Feito: "Ajuste registrado"},
+          {Id: "SALDO_INICIAL", Titulo: "Saldo inicial", Botao: "Confirmar saldo inicial", Feito: "Saldo inicial registrado"}
+      );
+      // botões de ação do item (saldo inicial só pro admin e com saldo zero)
+      nfAcoesItem = Filter(
+          Table(
+              {Id: "SAIDA_USO", Texto: "Retirar", Principal: true},
+              {Id: "DEVOLUCAO", Texto: "Devolver", Principal: false},
+              {Id: "TRANSF", Texto: "Transferir", Principal: false},
+              {Id: "AJUSTE", Texto: "Ajustar", Principal: false},
+              {Id: "SALDO_INICIAL", Texto: "Saldo inicial", Principal: false}
+          ),
+          Id <> "SALDO_INICIAL" || (nfAdmin && LookUp(nfSituacao, CodItem = varItemSel).Saldo = 0)
+      );
+      // nome de cada tipo no histórico; Entrada = soma no saldo do local
+      nfNomeTipoMov = Table(
+          {Id: "SALDO_INICIAL", Texto: "Saldo inicial", Entrada: true},
+          {Id: "ENTRADA_PEDIDO", Texto: "Entrada de pedido", Entrada: true},
+          {Id: "SAIDA_USO", Texto: "Retirada", Entrada: false},
+          {Id: "DEVOLUCAO", Texto: "Devolução", Entrada: true},
+          {Id: "TRANSF_SAIDA", Texto: "Transferência enviada", Entrada: false},
+          {Id: "TRANSF_ENTRADA", Texto: "Transferência recebida", Entrada: true},
+          {Id: "AJUSTE", Texto: "Ajuste de contagem", Entrada: false},
+          {Id: "ESTORNO", Texto: "Estorno", Entrada: false}
+      );
+      // filtro de tipo no Histórico (TRANSF junta enviada e recebida)
+      nfTiposHist = Table(
+          {Id: "TODOS", Texto: "Tudo"},
+          {Id: "SAIDA_USO", Texto: "Retiradas"},
+          {Id: "DEVOLUCAO", Texto: "Devoluções"},
+          {Id: "ENTRADA_PEDIDO", Texto: "Entradas"},
+          {Id: "TRANSF", Texto: "Transferências"},
+          {Id: "AJUSTE", Texto: "Ajustes"},
+          {Id: "SALDO_INICIAL", Texto: "Saldo inicial"},
+          {Id: "ESTORNO", Texto: "Estornos"}
+      );
+    StartScreen: =If(IsBlank(Param("pedido")), scrInicio, scrPedidos)
+    Theme: =PowerAppsTheme

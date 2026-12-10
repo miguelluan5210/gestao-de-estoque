@@ -1,0 +1,7 @@
+Title,Nome,CodCategoria,UnidadeMedida,LeadTimeDias,Ativo
+IT-001,Chave de boca 19 mm,Ferramenta manual,UN,45,True
+IT-002,Martelo de borracha,Ferramenta manual,UN,60,True
+IT-003,Anel de vedação 50 mm,Vedação,UN,45,True
+IT-004,Luva de vaqueta,EPI,PAR,45,True
+IT-005,Óculos de proteção,EPI,UN,60,True
+IT-006,Escova de aço,Ferramenta manual,UN,60,True

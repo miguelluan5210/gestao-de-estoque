@@ -1,0 +1,303 @@
+// lstPedidos[EmAndamento]
+lstPedidos[Status] IN { "NECESSIDADE", "ABERTO", "PARCIAL" }
+
+// lstPedidos[SemSAP]
+lstPedidos[Status] = "NECESSIDADE"
+
+// lstPedidos[EmCompra]
+lstPedidos[Status] IN { "ABERTO", "PARCIAL" }
+
+// lstPedidos[Atrasado]
+lstPedidos[EmCompra]
+    && NOT ISBLANK ( lstPedidos[DataPrevista] )
+    && lstPedidos[DataPrevista] < MAX ( Config[Hoje] )
+
+// lstPedidos[DiasAtraso]
+IF ( lstPedidos[Atrasado], DATEDIFF ( lstPedidos[DataPrevista], MAX ( Config[Hoje] ), DAY ) )
+
+// lstPedidos[DiasSemSAP]
+IF (
+    lstPedidos[SemSAP] && NOT ISBLANK ( lstPedidos[DataPedido] ),
+    DATEDIFF ( lstPedidos[DataPedido], MAX ( Config[Hoje] ), DAY )
+)
+
+// lstPedidos[DiasParaChegar]
+IF (
+    lstPedidos[EmCompra] && NOT lstPedidos[Atrasado] && NOT ISBLANK ( lstPedidos[DataPrevista] ),
+    DATEDIFF ( MAX ( Config[Hoje] ), lstPedidos[DataPrevista], DAY )
+)
+
+// lstPedidos[QtdAReceber]
+IF (
+    lstPedidos[EmAndamento],
+    MAX ( 0, lstPedidos[QtdSolicitada] - COALESCE ( lstPedidos[QtdRecebida], 0 ) )
+)
+
+// lstPedidos[ItemZerado]
+lstPedidos[EmAndamento]
+    && NOT ISBLANK ( lstPedidos[SaldoLocal] )
+    && lstPedidos[SaldoLocal] <= 0
+
+// lstPedidos[AbaixoMinimo]
+lstPedidos[EmAndamento]
+    && NOT ISBLANK ( lstPedidos[SaldoLocal] )
+    && lstPedidos[SaldoLocal] < COALESCE ( lstPedidos[MinimoLocal], 0 )
+
+// lstPedidos[PrioridadeLinha]
+VAR pDias = MAX ( Config[DiasNecessidadeSemPedido] )
+VAR pEntrega = MAX ( Config[DiasEntregaProxima] )
+RETURN
+    SWITCH (
+        TRUE (),
+        NOT lstPedidos[EmAndamento], 0,
+        lstPedidos[Atrasado] || lstPedidos[ItemZerado], 4,
+        ( lstPedidos[SemSAP] && lstPedidos[DiasSemSAP] > pDias ) || lstPedidos[AbaixoMinimo], 3,
+        lstPedidos[SemSAP]
+            || ( NOT ISBLANK ( lstPedidos[DiasParaChegar] ) && lstPedidos[DiasParaChegar] <= pEntrega ), 2,
+        1
+    )
+
+// lstPedidos[EsperaLinha]
+SWITCH (
+    TRUE (),
+    lstPedidos[Atrasado], lstPedidos[DiasAtraso],
+    lstPedidos[SemSAP], lstPedidos[DiasSemSAP],
+    0
+)
+
+// lstPedidos[PrioridadePedido]
+VAR c = lstPedidos[CodPedido]
+RETURN
+    MAXX ( FILTER ( lstPedidos, lstPedidos[CodPedido] = c ), lstPedidos[PrioridadeLinha] )
+
+// lstPedidos[EsperaPedido]
+VAR c = lstPedidos[CodPedido]
+RETURN
+    MAXX ( FILTER ( lstPedidos, lstPedidos[CodPedido] = c ), lstPedidos[EsperaLinha] )
+
+// lstPedidos[OrdemFila]
+lstPedidos[PrioridadePedido] * 100000 + COALESCE ( lstPedidos[EsperaPedido], 0 )
+
+// lstPedidos[Prioridade]
+SWITCH (
+    lstPedidos[PrioridadePedido],
+    4, "Crítica",
+    3, "Alta",
+    2, "Atenção",
+    1, "Normal",
+    "—"
+)
+
+// lstPedidos[NomeItem]
+COALESCE ( RELATED ( lstItens[NomeItem] ), lstPedidos[CodItem] )
+
+// lstPedidos[Grupo]
+SWITCH (
+    TRUE (),
+    lstPedidos[SemSAP], "Sem nº SAP",
+    lstPedidos[Atrasado], "Atrasado",
+    lstPedidos[EmCompra], "A caminho",
+    lstPedidos[Status] = "ENTREGUE", "Entregue",
+    lstPedidos[Status] = "ENCERRADO", "Encerrado",
+    lstPedidos[Status] = "CANCELADO", "Cancelado",
+    "Outros"
+)
+
+// lstPedidos[Situacao]
+VAR pEntrega = MAX ( Config[DiasEntregaProxima] )
+VAR atraso = lstPedidos[DiasAtraso]
+VAR semSap = lstPedidos[DiasSemSAP]
+VAR chega = lstPedidos[DiasParaChegar]
+RETURN
+    SWITCH (
+        TRUE (),
+        lstPedidos[Atrasado], "Atrasado · " & atraso & IF ( atraso = 1, " dia", " dias" ),
+        lstPedidos[SemSAP] && NOT ISBLANK ( semSap ) && semSap = 0, "Sem nº SAP · pedido hoje",
+        lstPedidos[SemSAP] && NOT ISBLANK ( semSap ), "Sem nº SAP · " & semSap & IF ( semSap = 1, " dia", " dias" ),
+        lstPedidos[SemSAP], "Sem nº SAP",
+        lstPedidos[EmCompra] && ISBLANK ( lstPedidos[DataPrevista] ), "Sem previsão",
+        lstPedidos[EmCompra] && chega = 0, "Chega hoje",
+        lstPedidos[EmCompra] && chega <= pEntrega, "Chega em " & chega & IF ( chega = 1, " dia", " dias" ),
+        lstPedidos[EmCompra], "No prazo",
+        lstPedidos[Status] = "ENTREGUE", "Entregue",
+        lstPedidos[Status] = "ENCERRADO", "Encerrado",
+        lstPedidos[Status] = "CANCELADO", "Cancelado",
+        lstPedidos[Status]
+    )
+
+// lstPedidos[ProximoPasso]
+VAR c = lstPedidos[CodPedido]
+VAR linhas = FILTER ( lstPedidos, lstPedidos[CodPedido] = c && lstPedidos[EmAndamento] )
+VAR temSemSap = NOT ISEMPTY ( FILTER ( linhas, lstPedidos[SemSAP] ) )
+VAR temAtraso = NOT ISEMPTY ( FILTER ( linhas, lstPedidos[Atrasado] ) )
+VAR temSaldo = NOT ISEMPTY ( FILTER ( linhas, lstPedidos[Atrasado] && lstPedidos[Status] = "PARCIAL" ) )
+RETURN
+    IF (
+        lstPedidos[EmAndamento],
+        SWITCH (
+            TRUE (),
+            temSemSap, "Abrir no SAP",
+            temSaldo, "Cobrar saldo",
+            temAtraso, "Cobrar",
+            "Acompanhar"
+        )
+    )
+
+// lstPedidos[Motivo]
+VAR c = lstPedidos[CodPedido]
+VAR linhas = FILTER ( lstPedidos, lstPedidos[CodPedido] = c && lstPedidos[EmAndamento] )
+VAR atraso = MAXX ( linhas, lstPedidos[DiasAtraso] )
+VAR semSap = MAXX ( FILTER ( linhas, lstPedidos[SemSAP] ), lstPedidos[DiasSemSAP] )
+VAR temSemSap = NOT ISEMPTY ( FILTER ( linhas, lstPedidos[SemSAP] ) )
+VAR chega = MINX ( FILTER ( linhas, NOT ISBLANK ( lstPedidos[DiasParaChegar] ) ), lstPedidos[DiasParaChegar] )
+VAR zerado = NOT ISEMPTY ( FILTER ( linhas, lstPedidos[ItemZerado] ) )
+VAR abaixo = NOT ISEMPTY ( FILTER ( linhas, lstPedidos[AbaixoMinimo] ) )
+VAR principal =
+    SWITCH (
+        TRUE (),
+        NOT ISBLANK ( atraso ) && atraso > 0, atraso & IF ( atraso = 1, " dia", " dias" ) & " de atraso",
+        temSemSap && NOT ISBLANK ( semSap ) && semSap = 0, "pedido hoje, sem nº SAP",
+        temSemSap && NOT ISBLANK ( semSap ), "sem nº SAP há " & semSap & IF ( semSap = 1, " dia", " dias" ),
+        temSemSap, "sem nº SAP",
+        NOT ISBLANK ( chega ) && chega = 0, "chega hoje",
+        NOT ISBLANK ( chega ), "chega em " & chega & IF ( chega = 1, " dia", " dias" ),
+        "sem previsão"
+    )
+VAR extra = SWITCH ( TRUE (), zerado, " · item zerado", abaixo, " · abaixo do mínimo", "" )
+RETURN
+    IF ( lstPedidos[EmAndamento], principal & extra )
+
+// lstPedidos[ItensDoPedido]
+VAR c = lstPedidos[CodPedido]
+RETURN
+    CONCATENATEX (
+        FILTER ( lstPedidos, lstPedidos[CodPedido] = c ),
+        lstPedidos[NomeItem] & " × " & FORMAT ( lstPedidos[QtdSolicitada], "0" )
+            & IF ( lstPedidos[Status] = "CANCELADO", " (cancelado)", "" ),
+        ", ",
+        lstPedidos[IdLinha], ASC
+    )
+
+// lstPedidos[PedidoFila]
+COALESCE ( lstPedidos[CodPedido], "Linha " & lstPedidos[IdLinha] ) & UNICHAR ( 10 ) & COALESCE ( lstPedidos[CodLocal], "" )
+
+// lstPedidos[ResumoFila]
+VAR c = lstPedidos[CodPedido]
+VAR linhas = FILTER ( lstPedidos, lstPedidos[CodPedido] = c && lstPedidos[Status] <> "CANCELADO" )
+VAR n = COUNTROWS ( linhas )
+VAR primeiro = CONCATENATEX ( TOPN ( 1, linhas, lstPedidos[IdLinha], ASC ), lstPedidos[NomeItem] & " × " & FORMAT ( lstPedidos[QtdSolicitada], "0" ) )
+VAR itens = primeiro & IF ( n > 1, " +" & ( n - 1 ) & IF ( n - 1 = 1, " item", " itens" ), "" )
+RETURN
+    IF ( ISBLANK ( lstPedidos[Motivo] ), itens, itens & UNICHAR ( 10 ) & lstPedidos[Motivo] )
+
+// lstPedidos[QtdTexto]
+VAR r = COALESCE ( lstPedidos[QtdRecebida], 0 )
+VAR q = COALESCE ( lstPedidos[QtdSolicitada], 0 )
+RETURN
+    IF ( r > 0, IF ( r = INT ( r ), FORMAT ( r, "0" ), FORMAT ( r, "0.##" ) ) & " de " & IF ( q = INT ( q ), FORMAT ( q, "0" ), FORMAT ( q, "0.##" ) ), IF ( q = INT ( q ), FORMAT ( q, "0" ), FORMAT ( q, "0.##" ) ) )
+
+// lstPedidos[GrupoOrdem]
+SWITCH ( lstPedidos[Grupo], "Sem nº SAP", 1, "Atrasado", 2, "A caminho", 3, "Entregue", 4, "Encerrado", 5, "Cancelado", 6, 7 )
+
+// lstPedidos[GrupoChip]
+lstPedidos[Grupo]
+
+// lstPedidos[SaldoMinLinha]
+VAR s = lstPedidos[SaldoLocal]
+VAR m = COALESCE ( lstPedidos[MinimoLocal], 0 )
+RETURN
+    IF ( ISBLANK ( s ), "—", IF ( s = INT ( s ), FORMAT ( s, "0" ), FORMAT ( s, "0.##" ) ) & " de mín. " & IF ( m = INT ( m ), FORMAT ( m, "0" ), FORMAT ( m, "0.##" ) ) )
+
+// lstPedidos[PedidoAtrasado]
+VAR c = lstPedidos[CodPedido]
+RETURN
+    IF (
+        lstPedidos[EmAndamento],
+        NOT ISEMPTY ( FILTER ( lstPedidos, lstPedidos[CodPedido] = c && lstPedidos[Atrasado] ) ),
+        FALSE ()
+    )
+
+// lstEstoque[Zerado]
+COALESCE ( lstEstoque[Saldo], 0 ) <= 0
+
+// lstEstoque[AbaixoMinimo]
+COALESCE ( lstEstoque[Saldo], 0 ) < COALESCE ( lstEstoque[EstoqueMinimo], 0 )
+
+// lstEstoque[Cobertura]
+DIVIDE ( COALESCE ( lstEstoque[Saldo], 0 ), lstEstoque[EstoqueMinimo] )
+
+// lstEstoque[Reposicao]
+VAR k = lstEstoque[ChaveEstoque]
+VAR linhas = FILTER ( lstPedidos, lstPedidos[ChaveEstoque] = k && lstPedidos[EmAndamento] )
+VAR naoBasta = lstEstoque[SituacaoItem] = "Precisa pedir"
+RETURN
+    SWITCH (
+        TRUE (),
+        ISEMPTY ( linhas ), "ninguém pediu ainda",
+        NOT ISEMPTY ( FILTER ( linhas, lstPedidos[Atrasado] ) ), IF ( naoBasta, "pedido atrasado, não basta", "pedido atrasado" ),
+        NOT ISEMPTY ( FILTER ( linhas, lstPedidos[SemSAP] ) ), IF ( naoBasta, "sem nº SAP, não basta", "pedido sem nº SAP" ),
+        IF ( naoBasta, "a caminho, não basta", "pedido a caminho" )
+    )
+
+// lstEstoque[NomeItem]
+COALESCE ( RELATED ( lstItens[NomeItem] ), lstEstoque[CodItem] )
+
+// lstEstoque[ItemLocal]
+lstEstoque[NomeItem] & UNICHAR ( 10 ) & COALESCE ( lstEstoque[CodLocal], "" )
+
+// lstEstoque[SaldoMinimo]
+VAR s = COALESCE ( lstEstoque[Saldo], 0 )
+VAR m = COALESCE ( lstEstoque[EstoqueMinimo], 0 )
+RETURN
+    IF ( s = INT ( s ), FORMAT ( s, "0" ), FORMAT ( s, "0.##" ) ) & " de " & IF ( m = INT ( m ), FORMAT ( m, "0" ), FORMAT ( m, "0.##" ) )
+
+// lstEstoque[Pendente]
+VAR k = lstEstoque[ChaveEstoque]
+RETURN
+    SUMX ( FILTER ( lstPedidos, lstPedidos[ChaveEstoque] = k && lstPedidos[EmAndamento] ), lstPedidos[QtdAReceber] ) + 0
+
+// lstEstoque[SituacaoItem]
+VAR s = COALESCE ( lstEstoque[Saldo], 0 )
+VAR m = COALESCE ( lstEstoque[EstoqueMinimo], 0 )
+RETURN
+    SWITCH (
+        TRUE (),
+        m <= 0 || s >= m, "Em dia",
+        s + lstEstoque[Pendente] >= m, "A caminho",
+        "Precisa pedir"
+    )
+
+// lstEstoque[SaldoMov]
+VAR k = lstEstoque[ChaveEstoque]
+RETURN
+    SUMX (
+        FILTER ( lstMovimentacoes, lstMovimentacoes[ChaveEstoque] = k && lstMovimentacoes[StatusGravacao] <> "FALHA_SALDO" ),
+        lstMovimentacoes[QtdEfeito]
+    ) + 0
+
+// lstEstoque[DifSaldo]
+COALESCE ( lstEstoque[Saldo], 0 ) - lstEstoque[SaldoMov]
+
+// lstEstoque[TemDivergencia]
+ABS ( lstEstoque[DifSaldo] ) > 0.0001
+
+// lstMovimentacoes[NomeItem]
+COALESCE ( RELATED ( lstItens[NomeItem] ), lstMovimentacoes[CodItem] )
+
+// lstMovimentacoes[FalhaPendente]
+VAR k = lstMovimentacoes[ChaveEstoque]
+VAR idAtual = lstMovimentacoes[IdMov]
+RETURN
+    IF (
+        lstMovimentacoes[StatusGravacao] = "FALHA_SALDO" && NOT lstMovimentacoes[Estornada],
+        ISEMPTY (
+            FILTER (
+                lstMovimentacoes,
+                lstMovimentacoes[ChaveEstoque] = k
+                    && lstMovimentacoes[Tipo] = "AJUSTE"
+                    && lstMovimentacoes[StatusGravacao] <> "FALHA_SALDO"
+                    && lstMovimentacoes[IdMov] > idAtual
+            )
+        ),
+        FALSE ()
+    )

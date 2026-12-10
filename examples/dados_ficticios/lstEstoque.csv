@@ -1,0 +1,13 @@
+CodLocal,CodItem,Saldo,EstoqueMinimo,Ativo
+ALM-A,IT-001,0,5,True
+ALM-A,IT-002,0,20,True
+ALM-A,IT-003,0,20,True
+ALM-A,IT-004,0,10,True
+ALM-A,IT-005,0,20,True
+ALM-A,IT-006,24,10,True
+ALM-B,IT-001,14,10,True
+ALM-B,IT-002,0,10,True
+ALM-B,IT-003,1,20,True
+ALM-B,IT-004,14,20,True
+ALM-B,IT-005,2,20,True
+ALM-B,IT-006,0,10,True

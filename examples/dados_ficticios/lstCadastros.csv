@@ -1,0 +1,18 @@
+Tipo,Title,SalasAtendidas,Ordem,Ativo,HoraInicio,HoraFim,Valor
+LOCAL,ALM-A,A01;A02;A03,1,True,,,
+LOCAL,ALM-B,B01;B02,2,True,,,
+SALA,A01,,1,True,,,
+SALA,A02,,2,True,,,
+SALA,A03,,3,True,,,
+SALA,B01,,4,True,,,
+SALA,B02,,5,True,,,
+CATEGORIA,Ferramenta manual,,1,True,,,
+CATEGORIA,Vedação,,2,True,,,
+CATEGORIA,EPI,,3,True,,,
+TURNO,06x14,,,True,06:00,14:00,
+TURNO,14x22,,,True,14:00,22:00,
+TURNO,22x06,,,True,22:00,06:00,
+PARAMETRO,LEAD_TIME_PADRAO,,,True,,,45
+PARAMETRO,DIAS_ENTREGA_PROXIMA,,,True,,,7
+PARAMETRO,DIAS_NECESSIDADE_SEM_PEDIDO,,,True,,,5
+PARAMETRO,HORAS_ESTORNO_PROPRIO,,,True,,,24
