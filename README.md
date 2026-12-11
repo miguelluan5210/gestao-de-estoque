@@ -4,6 +4,8 @@ Controle de estoque de ferramentas e materiais de uma área industrial. Os lanç
 
 > Versão de portfólio. Nomes de locais, listas e fontes de dados foram trocados ou removidos, os dados de exemplo são fictícios e, nas imagens, a marca da empresa, os nomes dos itens e os locais foram borrados.
 
+**In English:** Inventory control for tools and materials in an industrial area: a Power Apps + SharePoint app for every transaction, with the balance backed by a movement ledger that is never edited, and Power BI for consumption, orders and days of coverage. Portfolio version: names, data sources and data were replaced or removed.
+
 ![Tela inicial do app](assets/screenshots/01-app-inicio.png)
 
 
